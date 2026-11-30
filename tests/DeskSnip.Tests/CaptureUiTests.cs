@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Interop;
+using System.Windows.Input;
 using DeskSnip.App;
 using DeskSnip.App.Imaging;
 using DeskSnip.App.Windows;
@@ -206,6 +207,53 @@ public class CaptureUiTests
         finally { remembered.Close(); }
     });
 
+    [Fact] public void InlineSelectionEdgeDragUsesOnlyBorderOutsideAndShowsResizeCursor() => ImagingTests.Sta(() =>
+    {
+        var window = new CaptureWindow(Image(800, 500), new PixelRect(0, 0, 800, 500), false);
+        try
+        {
+            var content = (Grid)window.Content; content.Measure(new Size(800, 500)); content.Arrange(new Rect(0, 0, 800, 500)); content.UpdateLayout();
+            window.SetSelection(new PixelRect(100, 100, 300, 200)); content.UpdateLayout();
+            window.BeginInlineEdit(AnnotationKind.Rectangle); content.UpdateLayout();
+            Assert.Equal(SelectionHandle.Left, window.InlineEdgeHit(new PixelPoint(101, 200)));
+            Assert.Equal(SelectionHandle.None, window.InlineEdgeHit(new PixelPoint(105, 200)));
+            Assert.Equal(SelectionHandle.None, window.InlineEdgeHit(new PixelPoint(200, 200)));
+            Assert.Equal(SelectionHandle.Left, window.InlineEdgeHit(new PixelPoint(95, 200)));
+            Assert.Equal(SelectionHandle.None, window.InlineEdgeHit(new PixelPoint(80, 200)));
+            Assert.Equal(SelectionHandle.Left | SelectionHandle.Top, window.InlineEdgeHit(new PixelPoint(101, 101)));
+            window.UpdateInlineCursor(new PixelPoint(101, 200), true);
+            Assert.Equal(Cursors.SizeWE, window.InlineCanvas!.Cursor);
+            window.UpdateInlineCursor(new PixelPoint(200, 200), true);
+            Assert.Equal(window.InlineCanvas.ToolCursor, window.InlineCanvas.Cursor);
+            window.UpdateInlineCursor(new PixelPoint(95, 200), false);
+            Assert.Equal(Cursors.SizeWE, window.InlineCanvas.Cursor);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact] public void RecordingBorderDragMatchesScreenshotBlueLineAndOutsideZone() => ImagingTests.Sta(() =>
+    {
+        var window = new CaptureWindow(Image(800, 500), new PixelRect(0, 0, 800, 500), false);
+        try
+        {
+            var content = (Grid)window.Content; content.Measure(new Size(800, 500)); content.Arrange(new Rect(0, 0, 800, 500)); content.UpdateLayout();
+            window.SetSelection(new PixelRect(100, 100, 300, 200)); content.UpdateLayout();
+            window.SwitchToRecording(); content.UpdateLayout();
+            Assert.Equal(SelectionHandle.Left, window.BorderEdgeHit(new PixelPoint(101, 200)));
+            Assert.Equal(SelectionHandle.None, window.BorderEdgeHit(new PixelPoint(105, 200)));
+            Assert.True(window.IsRecordingInterior(new PixelPoint(105, 200)));
+            Assert.Equal(SelectionHandle.Left, window.BorderEdgeHit(new PixelPoint(95, 200)));
+            Assert.False(window.IsRecordingOutsideLocked(new PixelPoint(95, 200)));
+            Assert.Equal(SelectionHandle.None, window.BorderEdgeHit(new PixelPoint(80, 200)));
+            Assert.True(window.IsRecordingOutsideLocked(new PixelPoint(80, 200)));
+            var grab = (System.Windows.Shapes.Path)typeof(CaptureWindow).GetField("edgeGrab", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
+            Assert.Equal(10, grab.StrokeThickness, 3);
+            var bounds = Assert.IsType<RectangleGeometry>(grab.Data).Rect;
+            Assert.Equal(97, bounds.X, 3); Assert.Equal(97, bounds.Y, 3); Assert.Equal(306, bounds.Width, 3); Assert.Equal(206, bounds.Height, 3);
+        }
+        finally { window.Close(); }
+    });
+
     [Fact] public void InlineAnnotationToolbarSitsAtSelectionBottomLeftWithCaptureToolbarRight() => ImagingTests.Sta(() =>
     {
         var window = new CaptureWindow(Image(1200, 800), new PixelRect(0, 0, 1200, 800), false);
@@ -279,7 +327,8 @@ public class CaptureUiTests
             Assert.Equal(1, window.MaskAlpha); Assert.True(window.EdgeGrabVisible); Assert.False(window.MaskVisible);
             Assert.True(window.IsRecordingInterior(new PixelPoint(200, 200)));
             Assert.False(window.IsRecordingInterior(new PixelPoint(40, 200)));
-            Assert.False(window.IsRecordingInterior(new PixelPoint(239, 44)));
+            Assert.False(window.IsRecordingInterior(new PixelPoint(239, 41)));
+            Assert.True(window.IsRecordingInterior(new PixelPoint(239, 44)));
             Assert.False(window.IsRecordingInterior(new PixelPoint(240, 340)));
             Assert.False(window.IsRecordingInterior(new PixelPoint(20, 20)));
         }

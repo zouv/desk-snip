@@ -122,7 +122,6 @@ internal sealed class RecordingBar : ProductWindow
     private readonly Button pause;
     private readonly Button stopButton;
     private readonly TextBlock label;
-    private readonly System.Windows.Shapes.Ellipse indicator;
     private readonly Button? restartButton;
     private readonly Button? discardButton;
     private readonly Button dragButton;
@@ -138,14 +137,12 @@ internal sealed class RecordingBar : ProductWindow
         pauseHotkey = settings?.ScreenshotShowShortcuts == false ? "" : settings?.RecordHotkey ?? "Ctrl+Alt+R";
         Title = L.Get("DeskSnip · 录制中"); WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
         var root = new FloatingToolbar { Name = "RecordingControls", Margin = new Thickness(ShadowMargin) }; Content = root;
-        var state = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(13, 0, 1, 0), VerticalAlignment = VerticalAlignment.Center };
-        indicator = FloatingTools.RecordDot(); indicator.Margin = new Thickness(0, 0, 12, 0); state.Children.Add(indicator);
-        label = FloatingTools.RecordTime(); label.ToolTip = L.Get("录制时长"); state.Children.Add(label); root.Items.Children.Add(state);
+        stopButton = FloatingTools.Button(ToolGlyph.Stop, L.Get("停止录制"), RequestStop); stopButton.Foreground = FloatingTools.Red; root.Items.Children.Add(stopButton);
+        label = FloatingTools.RecordTime(); label.ToolTip = L.Get("录制时长"); root.Items.Children.Add(label);
         var fps = FloatingTools.RecordFps(session.FramesPerSecond + " FPS"); root.Items.Children.Add(fps);
         var details = FloatingTools.Menu(); details.Items.Add(new MenuItem { Header = L.Join(session.Format,L.Get(" · 区域录制")), IsEnabled = false }); details.Items.Add(new MenuItem { Header = $"{session.Region.Width} × {session.Region.Height} px", IsEnabled = false }); details.Items.Add(new MenuItem { Header = session.CursorIncluded ? L.Get("包含鼠标指针") : L.Get("不包含鼠标指针"), IsEnabled = false });
         var format = FloatingTools.TextMenuButton(session.Format, L.Get("查看录制参数"), details, out _, 68); root.Items.Children.Add(format);
         root.Items.Children.Add(FloatingTools.Divider());
-        stopButton = FloatingTools.Button(ToolGlyph.Stop, L.Get("停止录制"), RequestStop); stopButton.Foreground = FloatingTools.Red; root.Items.Children.Add(stopButton);
         pause = FloatingTools.Button(ToolGlyph.Pause, L.Get("暂停录制"), TogglePause, pauseHotkey); root.Items.Children.Add(pause);
         var sound = FloatingTools.Menu(); sound.Items.Add(new MenuItem { Header = L.Get("声音在开始录制时固定"), IsEnabled = false }); sound.Items.Add(new MenuItem { Header = session.SystemAudioEnabled ? L.Get("系统声音：已开启") : L.Get("系统声音：未开启"), IsEnabled = false }); sound.Items.Add(new MenuItem { Header = session.MicrophoneEnabled ? L.Get("麦克风：已开启") : L.Get("麦克风：未开启"), IsEnabled = false });
         root.Items.Children.Add(FloatingTools.MenuButton(session.SystemAudioEnabled || session.MicrophoneEnabled ? ToolGlyph.Sound : ToolGlyph.Muted, L.Get("查看声音状态"), sound));
@@ -218,9 +215,9 @@ internal sealed class RecordingBar : ProductWindow
     internal void TogglePause() { if (!Finishing && !stopRequested) { session.TogglePause(); Update(); } }
     internal void Update()
     {
-        if (Finishing) { label.Text = L.Format("正在完成录制 {0:0}%",session.ExportProgress); label.ToolTip = L.Get("正在完成录制，请稍候"); indicator.Fill = FloatingTools.Blue; return; }
+        if (Finishing) { label.Text = L.Format("正在完成录制 {0:0}%",session.ExportProgress); label.ToolTip = L.Get("正在完成录制，请稍候"); label.Foreground = FloatingTools.Blue; return; }
         var elapsed = session.Elapsed; var paused = session.State == RecordingState.Paused;
-        label.Text = $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}"; label.ToolTip = paused ? L.Get("已暂停，暂停时间不计入录制") : L.Get("录制时长"); indicator.Fill = paused ? Brushes.DarkOrange : FloatingTools.Red;
+        label.Text = $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}"; label.ToolTip = paused ? L.Get("已暂停，暂停时间不计入录制") : L.Get("录制时长"); label.Foreground = paused ? Brushes.DarkOrange : FloatingTools.Ink;
         FloatingTools.SetIcon(pause, paused ? ToolGlyph.Play : ToolGlyph.Pause, paused ? L.Get("继续录制") : L.Get("暂停录制"), pauseHotkey); FloatingTools.SetSelected(pause, paused);
         Title = paused ? L.Get("DeskSnip · 录制已暂停") : L.Get("DeskSnip · 录制中");
     }

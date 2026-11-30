@@ -78,12 +78,14 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
     private readonly string defaultSaveFormat;
     private readonly Action? discardPending;
     private readonly bool sourceRequiresExport;
+    private readonly Action? restartRecording;
+    private bool restartRequested;
     internal PlaybackWindow(string path, string kind, string configured = "", RecordingJournal? journal = null, bool closeAfterExport = false, Action<string>? outputSaved = null, PixelRect inlineRegion = default, string? outputDirectory = null,
-        bool pending = false, string? defaultSaveFormat = null, Action? discardPending = null, bool sourceRequiresExport = false, AppSettings? settings = null)
+        bool pending = false, string? defaultSaveFormat = null, Action? discardPending = null, bool sourceRequiresExport = false, AppSettings? settings = null, Action? restartRecording = null)
     {
         this.closeAfterExport = closeAfterExport; this.outputSaved = outputSaved; this.inlineRegion = inlineRegion;
         this.path = path; this.configured = configured; this.journal = journal; saveDirectory = outputDirectory ?? ""; this.kind = kind;
-        this.pending = pending; this.defaultSaveFormat = defaultSaveFormat ?? kind; this.discardPending = discardPending; this.sourceRequiresExport = sourceRequiresExport;
+        this.pending = pending; this.defaultSaveFormat = defaultSaveFormat ?? kind; this.discardPending = discardPending; this.sourceRequiresExport = sourceRequiresExport; this.restartRecording = restartRecording;
         Title = L.Get("DeskSnip · 回放与剪辑"); Width = 1020; Height = 780; MinWidth = 820; MinHeight = 560; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         if (!inlineRegion.IsEmpty)
         {
@@ -230,7 +232,8 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
         bar.Children.Add(FloatingTools.Button(ToolGlyph.Close, L.Get("关闭"), () => { _ = CloseSafelyAsync(); }));
         bar.Children.Add(FloatingTools.Button(ToolGlyph.Save, L.Get("保存录屏"), () => { _ = SaveRecording(); }, "", true));
         copyButton = FloatingTools.Button(ToolGlyph.Copy, L.Get("复制录制文件"), () => { _ = CopyFile(); }); bar.Children.Add(copyButton);
-        bar.Children.Add(FloatingTools.Button(ToolGlyph.Restart, L.Get("从头播放"), () => { Position(0); Play(); }));
+        if (restartRecording != null) bar.Children.Add(FloatingTools.Button(ToolGlyph.Restart, L.Get("重新录制"), () => { if (closeRequested) return; restartRequested = true; _ = CloseSafelyAsync(); }));
+        else bar.Children.Add(FloatingTools.Button(ToolGlyph.Restart, L.Get("从头播放"), () => { Position(0); Play(); }));
         inlineToolbar = new Border
         {
             Background = Brushes.White, BorderBrush = FloatingTools.Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
@@ -493,6 +496,7 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
         if (copyTask != null) { try { await copyTask; } catch (Exception) { } }
         if (export != null) { try { await export; } catch (Exception) { } }
         closed = true; Close();
+        if (restartRequested) { restartRequested = false; restartRecording?.Invoke(); }
     }
     private void BeginTransfer(string message, bool indeterminate = true, double percent = 0)
     {

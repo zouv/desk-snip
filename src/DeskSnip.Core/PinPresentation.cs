@@ -17,7 +17,14 @@ public sealed class PinPresentation
         if (double.IsNaN(minimumScale) || double.IsInfinity(minimumScale) || minimumScale <= 0 || minimumScale > 8) throw new ArgumentOutOfRangeException(nameof(minimumScale));
         if (Locked || direction == 0) return;
         if (direction < 0 && Scale <= minimumScale) return;
-        SetScale(Math.Max(minimumScale, Scale + (fine ? fineStep : step) / 100d * Math.Sign(direction)));
+        if (fine) { SetScale(Math.Max(minimumScale, Scale + fineStep / 100d * Math.Sign(direction))); return; }
+        // 普通滚轮按 step 的整数百分比刻度定位：中间值先跳到缩放方向上最近的刻度。
+        var percent = Scale * 100d;
+        var ticks = percent / step;
+        var snapped = Math.Abs(ticks - Math.Round(ticks)) < 1e-6
+            ? percent + Math.Sign(direction) * step
+            : (direction > 0 ? Math.Ceiling(ticks) : Math.Floor(ticks)) * step;
+        SetScale(Math.Max(minimumScale, snapped / 100d));
     }
     public void SetScale(double value)
     {

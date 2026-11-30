@@ -79,9 +79,10 @@ public class RecordingUiTests
             Assert.InRange(root.ActualHeight, 40, 60); Assert.True(root.ActualWidth < 520); Assert.Equal(WindowStyle.None, bar.WindowStyle);
             var buttons = Descendants(root).OfType<Button>().ToArray(); Assert.All(buttons, button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
             Assert.Contains(Descendants(root).OfType<TextBlock>(), text => text.Text == "15 FPS");
-            var indicator = (System.Windows.Shapes.Ellipse)typeof(RecordingBar).GetField("indicator", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(bar)!;
+            var stopControl = (Button)typeof(RecordingBar).GetField("stopButton", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(bar)!;
             var label = (TextBlock)typeof(RecordingBar).GetField("label", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(bar)!;
-            Assert.Equal(FloatingTools.RecordDotSize, indicator.Width); Assert.Equal(FloatingTools.RecordDotSize, indicator.Height);
+            Assert.Same(stopControl, buttons[0]); Assert.Equal("停止录制", AutomationProperties.GetName(stopControl));
+            Assert.DoesNotContain(Descendants(root).OfType<System.Windows.Shapes.Ellipse>(), dot => dot.Width == FloatingTools.RecordDotSize);
             Assert.Equal(FloatingTools.RecordTimeFontSize, label.FontSize); Assert.Equal(FloatingTools.RecordTimeMinWidth, label.MinWidth); Assert.True(double.IsNaN(label.Width));
             var fpsText = Descendants(root).OfType<TextBlock>().Single(text => text.Text == session.FramesPerSecond + " FPS");
             Assert.Equal(FloatingTools.RecordFpsFontSize, fpsText.FontSize); Assert.Same(FloatingTools.MutedInk, fpsText.Foreground);

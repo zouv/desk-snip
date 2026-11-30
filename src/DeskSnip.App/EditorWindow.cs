@@ -245,6 +245,7 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     internal string PersistedStyles => preferences.MarkToolStyles;
     internal AnnotationDocument Document { get; }
     internal AnnotationKind? Kind { get; private set; } = AnnotationKind.Arrow;
+    internal Cursor ToolCursor { get; private set; } = Cursors.Cross;
     internal int SelectedIndex => selectedIndex;
     internal Annotation? Selected => selectedIndex >= 0 && selectedIndex < Document.Items.Count && ReferenceEquals(Document.Items[selectedIndex], selectedReference) ? selectedReference : null;
     internal uint Argb { get; set; } = 0xffed4f57;
@@ -279,7 +280,7 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
         LoadSavedStyles();
         var initial = SavedStyle(AnnotationKind.Arrow);
         if (initial != null) ApplyStyle(initial, false); else Appearance = BuildAppearance(null);
-        Width = image.PixelWidth; Height = image.PixelHeight; Cursor = Cursors.Cross; Focusable = true;
+        Width = image.PixelWidth; Height = image.PixelHeight; ToolCursor = Cursors.Cross; Cursor = ToolCursor; Focusable = true;
         MouseLeftButtonDown += Down; MouseMove += Move; MouseLeftButtonUp += Up;
         LostMouseCapture += (_, _) => CancelInteraction();
         MouseWheel += (_, e) => { if (preferences.MarkDisableWheel || !Kind.HasValue) return; ChangeStyle(thickness: Math.Max(1, Math.Min(80, Thickness + (e.Delta > 0 ? 1 : -1)))); e.Handled = true; };
@@ -300,7 +301,7 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
             if (style != null) ApplyStyle(style, preferences.MarkSharedColor);
             LastTool = kind.Value;
         }
-        Cursor = kind == null ? Cursors.Arrow : kind == AnnotationKind.Text ? Cursors.IBeam : preferences.MarkPencilCursor == "Arrow" && IsBrush(kind) ? Cursors.Arrow : Cursors.Cross;
+        Cursor = ToolCursor = kind == null ? Cursors.Arrow : kind == AnnotationKind.Text ? Cursors.IBeam : preferences.MarkPencilCursor == "Arrow" && IsBrush(kind) ? Cursors.Arrow : Cursors.Cross;
         ClearSelection();
         ToolChanged?.Invoke();
     }

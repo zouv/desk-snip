@@ -126,6 +126,20 @@ public class ReferenceBehaviorUiTests
         Assert.Equal("GIF", Descendants(format).OfType<TextBlock>().First().Text);
     });
 
+    [Fact] public void PendingPlaybackReplacesReplayWithManualRestart() => RecognitionServiceUiTests.StaAsync(async () =>
+    {
+        var restarted = 0;
+        var overlay = new PlaybackWindow(Path.Combine(Path.GetTempPath(), "missing.mp4"), "MP4", inlineRegion: new PixelRect(100, 100, 400, 300),
+            pending: true, restartRecording: () => restarted++);
+        var root = (Panel)overlay.Content;
+        Assert.DoesNotContain(Descendants(root).OfType<Button>(), button => AutomationProperties.GetName(button) == "从头播放");
+        var restart = Descendants(root).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "重新录制");
+        restart.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await overlay.CloseSafelyAsync();
+        Assert.Equal(1, restarted);
+        Assert.False(overlay.IsVisible);
+    });
+
     [Fact] public void InlinePlaybackKeepsFirstFrameUntilPlaybackOrSeek() => ImagingTests.Sta(() =>
     {
         var overlay = new PlaybackWindow("missing.mp4", "MP4", inlineRegion: new PixelRect(100, 100, 400, 300));
@@ -280,8 +294,8 @@ public class ReferenceBehaviorUiTests
     [Fact] public void PinMouseActionsConsumeStepsLocksAndOriginalOutput() => ImagingTests.Sta(() =>
     {
         var original = Image(); var settings = new AppSettings { PinZoomStep = 35, PinOpacityStep = 17, PinLockMovement = false, PinDefaultOpacity = 85, PinOutputImage = "Original", PinShowShadow = false };
-        var pin = new PinWindow(original, settings: settings); pin.MouseAction("Zoom", 1); Assert.Equal(1.35, pin.Presentation.Scale, 8); pin.MouseAction("Opacity", -1); Assert.Equal(.68, pin.Presentation.Opacity, 8);
-        pin.Presentation.Locked = true; Assert.True(pin.CanMove); pin.MouseAction("Zoom", 1); Assert.Equal(1.7, pin.Presentation.Scale, 8); Assert.True(pin.Presentation.Locked);
+        var pin = new PinWindow(original, settings: settings); pin.MouseAction("Zoom", 1); Assert.Equal(1.05, pin.Presentation.Scale, 8); pin.MouseAction("Opacity", -1); Assert.Equal(.68, pin.Presentation.Opacity, 8);
+        pin.Presentation.Locked = true; Assert.True(pin.CanMove); pin.MouseAction("Zoom", 1); Assert.Equal(1.4, pin.Presentation.Scale, 8); Assert.True(pin.Presentation.Locked);
         pin.Replace(Image(100, 60)); Assert.Same(original, pin.OutputBitmap); var copied = (BitmapSource?)null; pin.CopyRequested = image => copied = image; pin.MouseAction("Copy", 1); Assert.Same(original, copied); pin.CloseForExit();
     });
     [Fact] public void ClickThroughToolbarFollowsVisibilityAndCannotBeRecreatedAfterPinCloses() => ImagingTests.Sta(() =>

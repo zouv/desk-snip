@@ -552,13 +552,13 @@ internal sealed partial class CaptureWindow : ProductWindow
         if (ratioLocked && !Selection.IsEmpty && !lockedRatio.HasValue) lockedRatio = Selection.Width / (double)Selection.Height;
         Redraw();
     }
-    internal void BeginInteraction(PixelPoint point)
+    internal void BeginInteraction(PixelPoint point, SelectionHandle? hitHandle = null)
     {
         if (info.IsExpanded) info.SetExpanded(false);
         dragStart = point; previous = Selection; temporaryMoving = false;
         var sx = surface.ActualWidth > 0 ? surface.ActualWidth / bounds.Width : 1;
         var sy = surface.ActualHeight > 0 ? surface.ActualHeight / bounds.Height : 1;
-        dragHandle = SelectionGeometry.HitTest(Selection, point, 6 / sx, 6 / sy);
+        dragHandle = hitHandle ?? SelectionGeometry.HitTest(Selection, point, 6 / sx, 6 / sy);
         dragging = true;
         if (dragHandle == SelectionHandle.None) Selection = default;
     }
@@ -623,17 +623,22 @@ internal sealed partial class CaptureWindow : ProductWindow
         var point = CursorPosition();
         if (inlineEditing)
         {
-            var sx = surface.ActualWidth / bounds.Width; var sy = surface.ActualHeight / bounds.Height;
-            var handle = sx <= 0 || sy <= 0 ? SelectionHandle.None : SelectionGeometry.HitTest(Selection, point, 6 / sx, 6 / sy);
-            if (!IsEdgeHandle(handle)) return;
+            var handle = InlineEdgeHit(point);
+            if (handle == SelectionHandle.None) return;
             inlineResizing = true; inlineResizeSelection = Selection;
             if (inlineCanvas != null) inlineCanvas.Visibility = Visibility.Collapsed;
             if (inlineBar != null) inlineBar.Visibility = Visibility.Collapsed;
             if (annotationList != null) annotationList.Visibility = Visibility.Collapsed;
-            Focus(); BeginInteraction(point); surface.CaptureMouse(); Redraw(); e.Handled = true; return;
+            Focus(); BeginInteraction(point, handle); surface.CaptureMouse(); Redraw(); e.Handled = true; return;
         }
         if (IsRecordingInterior(point)) { e.Handled = true; return; }
         if (IsRecordingOutsideLocked(point)) { e.Handled = true; return; }
+        if (recordingMode && !Selection.IsEmpty)
+        {
+            var edge = BorderEdgeHit(point);
+            if (edge == SelectionHandle.None) { e.Handled = true; return; }
+            Focus(); Keyboard.Focus(this); BeginInteraction(point, edge); surface.CaptureMouse(); Redraw(); e.Handled = true; return;
+        }
         if (ShapeResult == CaptureShape.Polygon)
         {
             if (!polygonBuilding) { contour.Clear(); SetSelection(default); polygonBuilding = true; }
@@ -651,12 +656,8 @@ internal sealed partial class CaptureWindow : ProductWindow
     {
         if (inlineEditing && !dragging)
         {
-            if (!IsControl(e.OriginalSource as DependencyObject))
-            {
-                var point = CursorPosition();
-                var sx = surface.ActualWidth / bounds.Width; var sy = surface.ActualHeight / bounds.Height;
-                if (sx > 0 && sy > 0) Cursor = HandleCursor(SelectionGeometry.HitTest(Selection, point, 6 / sx, 6 / sy));
-            }
+            var source = e.OriginalSource as DependencyObject;
+            if (IsInlineCanvas(source) || !IsControl(source)) UpdateInlineCursor(CursorPosition(), IsInlineCanvas(source));
             return;
         }
         var current = CursorPosition(); cursor = inspector.Clamp(current);
@@ -668,7 +669,11 @@ internal sealed partial class CaptureWindow : ProductWindow
         if (!IsControl(e.OriginalSource as DependencyObject))
         {
             var sx = surface.ActualWidth / bounds.Width; var sy = surface.ActualHeight / bounds.Height;
-            if (sx > 0 && sy > 0) Cursor = HandleCursor(dragging ? dragHandle : SelectionGeometry.HitTest(Selection, current, 6 / sx, 6 / sy));
+            if (sx > 0 && sy > 0)
+            {
+                var hit = recordingMode ? BorderEdgeHit(current) : SelectionGeometry.HitTest(Selection, current, 6 / sx, 6 / sy);
+                Cursor = HandleCursor(dragging ? dragHandle : hit);
+            }
         }
         else Cursor = Cursors.Arrow;
         Redraw();
@@ -770,18 +775,46 @@ internal sealed partial class CaptureWindow : ProductWindow
         inlineCanvas.CommitPendingText();
         Complete(CaptureAction.Copy);
     }
-    /// <summary>标注画布贴近选区边缘时优先进入边框调整，避免画布挡住边框拖动。</summary>
+    /// <summary>就地标注时只有蓝线及外侧用于调整选区，避免抢占选区内侧靠近边框的标记操作。</summary>
     private void InlineCanvasEdgeDown(object sender, MouseButtonEventArgs e)
     {
         if (!inlineEditing || inlineResizing || e.ChangedButton != MouseButton.Left) return;
-        var sx = surface.ActualWidth / bounds.Width; var sy = surface.ActualHeight / bounds.Height;
-        var handle = sx <= 0 || sy <= 0 ? SelectionHandle.None : SelectionGeometry.HitTest(Selection, CursorPosition(), 8 / sx, 8 / sy);
-        if (!IsEdgeHandle(handle)) return;
+        var point = CursorPosition(); var handle = InlineEdgeHit(point);
+        if (handle == SelectionHandle.None) return;
         inlineResizing = true; inlineResizeSelection = Selection;
         if (inlineCanvas != null) inlineCanvas.Visibility = Visibility.Collapsed;
         if (inlineBar != null) inlineBar.Visibility = Visibility.Collapsed;
         if (annotationList != null) annotationList.Visibility = Visibility.Collapsed;
-        Focus(); BeginInteraction(CursorPosition()); surface.CaptureMouse(); Redraw(); e.Handled = true;
+        Focus(); BeginInteraction(point, handle); surface.CaptureMouse(); Redraw(); e.Handled = true;
+    }
+    /// <summary>选区边框命中：内侧只保留蓝线宽度，外侧留出舒适的抓取带；选区内部不再算边框。</summary>
+    internal SelectionHandle BorderEdgeHit(PixelPoint point)
+    {
+        if (Selection.IsEmpty) return SelectionHandle.None;
+        var sx = surface.ActualWidth > 0 ? surface.ActualWidth / bounds.Width : 0;
+        var sy = surface.ActualHeight > 0 ? surface.ActualHeight / bounds.Height : 0;
+        if (sx <= 0 || sy <= 0) return SelectionHandle.None;
+        var line = Math.Max(2, settings.SelectionBorderWidth / 2 + 1);
+        var inside = point.X >= Selection.X && point.X <= Selection.Right && point.Y >= Selection.Y && point.Y <= Selection.Bottom;
+        var tolerance = inside ? line : Math.Max(8, line);
+        var handle = SelectionGeometry.HitTest(Selection, point, tolerance / sx, tolerance / sy);
+        return IsEdgeHandle(handle) ? handle : SelectionHandle.None;
+    }
+    internal SelectionHandle InlineEdgeHit(PixelPoint point) => inlineEditing ? BorderEdgeHit(point) : SelectionHandle.None;
+    internal void UpdateInlineCursor(PixelPoint point, bool overCanvas)
+    {
+        if (!inlineEditing || inlineCanvas == null || inlineCanvas.IsMouseCaptured) return;
+        var handle = InlineEdgeHit(point);
+        if (handle != SelectionHandle.None)
+        {
+            var cursor = HandleCursor(handle);
+            Cursor = cursor; inlineCanvas.Cursor = cursor;
+        }
+        else
+        {
+            inlineCanvas.Cursor = inlineCanvas.ToolCursor;
+            if (!overCanvas) Cursor = Cursors.Cross;
+        }
     }
     internal static bool IsEdgeHandle(SelectionHandle handle) => handle != SelectionHandle.None && handle != SelectionHandle.Move;
     /// <summary>录屏准备态选区内、未选中标注工具时应把鼠标交给下方目标窗口；贴边仍归选区调整。</summary>
@@ -789,20 +822,14 @@ internal sealed partial class CaptureWindow : ProductWindow
     {
         if (!recordingMode || recordingMarkingKind.HasValue || Selection.IsEmpty) return false;
         if (point.X < Selection.X || point.X >= Selection.Right || point.Y < Selection.Y || point.Y >= Selection.Bottom) return false;
-        var sx = surface.ActualWidth > 0 ? surface.ActualWidth / bounds.Width : 1;
-        var sy = surface.ActualHeight > 0 ? surface.ActualHeight / bounds.Height : 1;
-        if (sx <= 0 || sy <= 0) return true;
-        return !IsEdgeHandle(SelectionGeometry.HitTest(Selection, point, 6 / sx, 6 / sy));
+        return BorderEdgeHit(point) == SelectionHandle.None;
     }
     /// <summary>录屏选区已建立后，选区外的点击不再重新框选（只有贴边拖拽仍可调整）。</summary>
     internal bool IsRecordingOutsideLocked(PixelPoint point)
     {
         if (!recordingMode || Selection.IsEmpty) return false;
         if (point.X >= Selection.X && point.X < Selection.Right && point.Y >= Selection.Y && point.Y < Selection.Bottom) return false;
-        var sx = surface.ActualWidth > 0 ? surface.ActualWidth / bounds.Width : 1;
-        var sy = surface.ActualHeight > 0 ? surface.ActualHeight / bounds.Height : 1;
-        if (sx <= 0 || sy <= 0) return true;
-        return !IsEdgeHandle(SelectionGeometry.HitTest(Selection, point, 8 / sx, 8 / sy));
+        return BorderEdgeHit(point) == SelectionHandle.None;
     }
     private bool IsInlineCanvas(DependencyObject? source)
     {
@@ -925,7 +952,13 @@ internal sealed partial class CaptureWindow : ProductWindow
         // 实时预览时选区内只有贴边抓取带保留 alpha，挡住里的点击都交给下面的目标窗口。
         edgeGrab.Visibility = recordingMode && !recordingTransition && !Selection.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
         if (edgeGrab.Visibility == Visibility.Visible)
-            edgeGrab.Data = new RectangleGeometry(rect);
+        {
+            var grabInside = Math.Max(2, settings.SelectionBorderWidth / 2 + 1);
+            var grabOutside = Math.Max(8, grabInside);
+            var grabOffset = (grabOutside - grabInside) / 2;
+            edgeGrab.StrokeThickness = grabInside + grabOutside;
+            edgeGrab.Data = new RectangleGeometry(new Rect(rect.X - grabOffset, rect.Y - grabOffset, rect.Width + grabOffset * 2, rect.Height + grabOffset * 2));
+        }
         var positions = new[] { new Point(rect.Left, rect.Top), new Point(rect.Left + rect.Width / 2, rect.Top), new Point(rect.Right, rect.Top),
             new Point(rect.Left, rect.Top + rect.Height / 2), new Point(rect.Right, rect.Top + rect.Height / 2),
             new Point(rect.Left, rect.Bottom), new Point(rect.Left + rect.Width / 2, rect.Bottom), new Point(rect.Right, rect.Bottom) };

@@ -375,7 +375,7 @@ internal sealed partial class AppController : IDisposable
         catch (ArgumentException e) { Window.ShowNotice(L.Join(e.Message,L.Get(" 请在设置中修改。"))); }
     }
     internal void Record() => RecordRegion(default, null);
-    private async void RecordRegion(PixelRect initialRegion, string? initialFormat)
+    private async void RecordRegion(PixelRect initialRegion, string? initialFormat, bool keepRegionForManualStart = false)
     {
         if (Exiting || selecting || finishing != null || startingRecording) return;
         if (session != null) { recordingBar?.TogglePause(); return; }
@@ -386,9 +386,9 @@ internal sealed partial class AppController : IDisposable
             var plan = pendingRecordingPlan; pendingRecordingPlan = null;
             var annotations = pendingRecordingAnnotations; pendingRecordingAnnotations = null;
             var region = initialRegion;
-            if (region.IsEmpty)
+            if (region.IsEmpty || keepRegionForManualStart)
             {
-                var selected = await Select(true);
+                var selected = await Select(true, keepRegionForManualStart ? region : default);
                 selectionStarted = recordingStartedFromSelection;
                 recordingStartedFromSelection = false;
                 if (selectionStarted) return;
@@ -568,7 +568,8 @@ internal sealed partial class AppController : IDisposable
         CloseRecordingOverlay();
         var playback = new PlaybackWindow(recording.PlaybackPath, sourceRequiresExport ? "MP4" : recording.Format, Store.Settings.FfmpegPath, recording.Journal,
             Store.Settings.RecordingCloseAfterExport, Commit, recording.Region, Store.Settings.OutputDirectory,
-            pending: true, defaultSaveFormat: recording.Format, discardPending: Discard, sourceRequiresExport: sourceRequiresExport, settings: Store.Settings);
+            pending: true, defaultSaveFormat: recording.Format, discardPending: Discard, sourceRequiresExport: sourceRequiresExport, settings: Store.Settings,
+            restartRecording: () => RecordRegion(recording.Region, null, true));
         playback.Show();
     }
     private static void CleanupPendingRecording(RecordingSession recording, bool committed)
@@ -589,7 +590,7 @@ internal sealed partial class AppController : IDisposable
             CloseRecordingOverlay();
             session = null; finishing = null;
         }
-        if (!Exiting && restart) { if (restartRegion.IsEmpty) Record(); else RecordRegion(restartRegion, null); }
+        if (!Exiting && restart) { if (restartRegion.IsEmpty) Record(); else RecordRegion(restartRegion, null, true); }
     }
     private RecordingJournal? FindRecordingJournal(HistoryEntry entry)
     {

@@ -209,6 +209,15 @@ public class PinTests
         var pin = new PinPresentation(); pin.Zoom(1, true); Assert.Equal(1.01, pin.Scale, 5);
         pin.Fade(-1); Assert.Equal(.95, pin.Opacity);
     }
+    [Fact] public void WheelZoomSnapsToStepTicksBeforeStepping()
+    {
+        var pin = new PinPresentation(); pin.SetScale(.8537);
+        pin.Zoom(1); Assert.Equal(.9, pin.Scale, 5);
+        pin.Zoom(-1); Assert.Equal(.8, pin.Scale, 5);
+        pin.Zoom(1); Assert.Equal(.9, pin.Scale, 5);
+        pin.Zoom(1); Assert.Equal(1, pin.Scale, 5);
+        pin.Zoom(-1); Assert.Equal(.9, pin.Scale, 5);
+    }
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
         foreach (var item in LogicalTreeHelper.GetChildren(root))

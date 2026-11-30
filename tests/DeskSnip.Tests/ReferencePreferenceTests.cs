@@ -61,8 +61,8 @@ public sealed class ReferencePreferenceTests : IDisposable
     [Fact] public void DpiCopyOnlyShrinksAndPinStepsRespectConfiguredPercentages()
     {
         Assert.Equal(.75, CapturePreferenceRules.CopyScale(150, 2)); Assert.Equal(1, CapturePreferenceRules.CopyScale(200, 1)); Assert.Equal(1, CapturePreferenceRules.CopyScale(0, 2));
-        var pin = new PinPresentation(); pin.Zoom(120, false, 35, 3); Assert.Equal(1.35, pin.Scale, 8); pin.Zoom(120, true, 35, 3); Assert.Equal(1.38, pin.Scale, 8); pin.Fade(-120, 17); Assert.Equal(.83, pin.Opacity, 8);
-        pin.Locked = true; pin.Zoom(120, false, 35, 3); Assert.Equal(1.38, pin.Scale, 8); Assert.Throws<ArgumentOutOfRangeException>(() => pin.Fade(1, 101));
+        var pin = new PinPresentation(); pin.Zoom(120, false, 35, 3); Assert.Equal(1.05, pin.Scale, 8); pin.Zoom(120, true, 35, 3); Assert.Equal(1.08, pin.Scale, 8); pin.Fade(-120, 17); Assert.Equal(.83, pin.Opacity, 8);
+        pin.Locked = true; pin.Zoom(120, false, 35, 3); Assert.Equal(1.08, pin.Scale, 8); Assert.Throws<ArgumentOutOfRangeException>(() => pin.Fade(1, 101));
     }
     [Fact] public void LockRestrictionsAndResizeAnchorsAreIndependent()
     {
