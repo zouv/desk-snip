@@ -1,11 +1,19 @@
+<div align="center">
+
+<img src="docs/icons/desksnip-frosted-256.png" width="128" height="128" alt="DeskSnip 应用图标" />
+
 # DeskSnip
 
-> 截图 · 标注 · 钉图 · OCR · 长截图 · 录屏 —— 面向 Windows 的桌面效率工具。
+**截图 · 标注 · 钉图 · OCR · 长截图 · 录屏，面向 Windows 的桌面效率工具。**
+**本地运行、常驻托盘，用一套快捷键完成从截图到录屏的日常流程。**
 
 [![Release](https://img.shields.io/github/v/release/zouv/desk-snip?label=release&color=2f81f7)](https://github.com/zouv/desk-snip/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078D4?logo=windows&logoColor=white)](#系统要求)
 [![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?logo=dotnet&logoColor=white)](#系统要求)
+[![License](https://img.shields.io/badge/license-not%20chosen-lightgrey)](#许可证)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](#参与贡献)
+
+</div>
 
 DeskSnip 是一款运行在 Windows 10 / 11 x64 上的截图、标注、钉图、OCR / 长截图与区域录屏工具。它独立实现 [PixPin](https://pixpin.cn/docs) 公开手册中的常用操作流程，适合希望自行维护、按日常使用习惯扩展工作流的用户。
 
