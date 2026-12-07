@@ -49,9 +49,10 @@ public sealed class FfmpegTests : IDisposable
         Directory.CreateDirectory(root); var path = Path.Combine(root, "capture.mp4");
         var session = new RecordingSession(path, new PixelRect(0, 0, 64, 48), "MP4", 10, false, _ => new Synthetic(), new RecordingOptions { DataRoot = root, FfmpegPath = executable });
         await session.StartAsync(); await Task.Delay(300); session.TogglePause(); var paused = session.Elapsed; await Task.Delay(200); Assert.Equal(paused, session.Elapsed); await session.StopAsync();
+        var recorded = session.Elapsed.TotalSeconds;
         Assert.True(File.Exists(path)); Assert.NotNull(session.Journal); Assert.True(session.Journal!.Snapshot.Published); Assert.NotEmpty(session.Journal.Snapshot.Segments);
         Assert.Empty(RecordingJournal.List(root)); Assert.Single(RecordingJournal.List(root, true));
-        var info = Ffmpeg.Probe(path, executable); Assert.InRange(info.Duration, .2, .7);
+        var info = Ffmpeg.Probe(path, executable); Assert.InRange(info.Duration, recorded - .2, recorded + .2);
     }
     [Fact] public void HardwareProbeReturnsWorkingEncoderOrSoftware()
     {

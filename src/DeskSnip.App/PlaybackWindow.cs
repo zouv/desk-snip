@@ -298,7 +298,7 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
         if (kind == "WebP")
         {
             if (info == null) return;
-            previewFile = Path.Combine(Path.GetTempPath(), "DeskSnip-preview-" + Guid.NewGuid().ToString("N") + ".mp4");
+            previewFile = TemporaryFiles.NewPath("preview", ".mp4");
             var options = FullOptions();
             try { await Task.Run(() => Ffmpeg.Export(path, previewFile, options, configured, null, null, lifetime.Token)); if (closeRequested) return; player.Source = new Uri(previewFile); }
             catch (OperationCanceledException) { return; }
@@ -548,7 +548,7 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
             return;
         }
         var format = saveFormat.SelectedItem as string ?? defaultSaveFormat;
-        var temp = Path.Combine(Path.GetTempPath(), "DeskSnip-recording-" + Guid.NewGuid().ToString("N") + "." + format.ToLowerInvariant());
+        var temp = TemporaryFiles.NewPath("recording", "." + format.ToLowerInvariant());
         var prepared = false;
         try
         {

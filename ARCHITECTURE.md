@@ -29,7 +29,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 | 钉图与恢复 | Core/PinPresentation.cs、PinWorkspace.cs、PinWindow.cs、PinWindow.Menu.cs、PinManagerWindow.cs、AppController.Pins.cs | 录制 | §3 |
 | 本地 OCR 与长截图 | Core/RecognitionText.cs、LongScreenshot.cs、App/Recognition、OcrWindow.cs、LongScreenshotBar.cs | 编码 | arch/recognition.md |
 | 联网识别、表格/公式/文档输出 | Core/RecognitionService.cs、StructuredTable.cs、RecognitionExport.cs、DocumentExport.cs、MarkdownContent.cs、App/Recognition/ServiceClient.cs、RecognitionServiceWindow.cs | 原生编码 | arch/recognition-service.md、docs/04-联网服务协议.md |
-| 录屏与导出 | Core/RecordingTimeline.cs、RecordingJournal.cs、VideoEditing.cs、App/Recording、RecordingWindows.cs、RecordingPlan.cs、RecordingAnnotationOverlay.cs、PlaybackWindow.cs | 标注 | §3、arch/recording-enhancements.md |
+| 录屏与导出 | Core/RecordingTimeline.cs、RecordingJournal.cs、VideoEditing.cs、TemporaryFiles.cs、App/Recording、RecordingWindows.cs、RecordingPlan.cs、RecordingAnnotationOverlay.cs、PlaybackWindow.cs | 标注 | §3、arch/recording-enhancements.md |
 | 配置、保存与路径安全 | Core/LocalData.cs、AppPreferences.cs、ReferencePreferences.cs、ReferenceBehavior.cs、ImageSaving.cs、PreferenceTransfer.cs、AppController.Saving.cs、SettingsWindow.cs | 编码 | §4、arch/preferences-and-saving.md |
 | 标注设置、动作、内置键与鼠标 | Core/InputPreferences.cs、InputBindings.cs、MouseGestureSession.cs、SettingsWindow.Input.cs、CaptureWindow.Input.cs、PinWindow.Input.cs、EditorWindow.Preferences.cs、AppController.Actions/GlobalMouse.cs | 编码 | arch/preferences-and-saving.md、arch/capture-and-annotation.md |
 | 独立测试 | tests/DeskSnip.Tests（按对应文件名） | 真实桌面内容 | §6 |
@@ -52,6 +52,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 | Core/Geometry.cs、Annotations.cs、AnnotationAppearance.cs、AnnotationStyles.cs、PinPresentation.cs | 物理像素半开矩形、不可变标注/字体与圆角样式、按工具组持久化的样式快照、对象编辑快照、钉图显示规则 |
 | Core/SelectionGeometry.cs、PixelColor.cs | 选区八向调整、键盘边缘微调、比例/对称约束、整数输入校验与颜色格式 |
 | Core/LocalData.cs | 路径校验、原子 JSON/文件写入、配置与历史索引 |
+| Core/TemporaryFiles.cs | 临时文件统一入口：在系统临时目录的 DeskSnip 子目录生成唯一路径，避免污染临时目录根 |
 | Core/ReferencePreferences.cs、ReferenceBehavior.cs | 参考设置字段、旧配置默认值及校验，检测边距、复制 DPI、钉图锁定与缩放基准点规则 |
 | Core/InputPreferences.cs、InputBindings.cs、MouseGestureSession.cs | 标注偏好、场景键位/鼠标目录与冲突、独立配置列表、物理区域拖动及钉图单击/拖动判定 |
 | Core/ServicePreferences.cs、RecognitionService.cs、App/SettingsWindow.Service.cs | 服务偏好、DPAPI/环境变量凭据、原图/请求/结果本地保留与设置保存事务 |
@@ -203,7 +204,6 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 - 设置窗口不置顶；仅快捷键输入框聚焦时暂停全局热键，否则已注册组合仍可用；输入框用 Esc / Backspace 取消、Delete / × 清空。取消截图不再询问，避免二次确认。
 - 截图标注不改变选区：工具操作、方向键和快捷键作用于画布；Esc 先取消标注/选择，再退出截图。LongPressDragGesture 以物理像素区分短按/长按/拖动；自定义 RightDrag 和显式 None 优先。钉图继承须同时保留干净底图与文档，编辑用 Clone，取消不能污染已提交文档，换图/变换必须重置。net48 Popup 无公开 Reposition，钉图移动用微小 HorizontalOffset 触发布局，不能关闭重开而丢失按钮鼠标捕获。
 - 工具栏分组是拆分按钮：主区域使用当前默认工具，右侧 14px 箭头或右键打开工具列表；列表选择即更新默认并跨启动保存。不要恢复成“点击先弹菜单”。工具子操作栏统一由 AnnotationOptionsBar 按工具类型重建，不要在 InlineAnnotationBar 里为每个工具复制控件。就地标注栏固定在选区左下角，截图栏紧贴其右（InlineRow）；右侧拖拽移面板，标注中仅蓝线及外侧拖边框改选区、显示缩放光标；AnnotationListBar 在选区左侧窄排图标+序号、支持点击选中，超长时隐藏滚动条并以…提示。
-- 普通录制停止只留临时素材，复制/保存后才导出并登记历史，关闭未保存要清理；快速录制直接输出 MP4。控制条左侧停止按钮与开始录制同位置；右侧 X/重录/拖拽，重录回到同区域选择并手动开始，录制中拖拽禁用；开始前保留遮罩到录制UI就绪。
 - App.xaml 合并 `ControlStyles.xaml`，所有窗口共用圆角控件外观；浮动工具条用 FloatingTools 自绘图标按钮和文字下拉，录屏与回放工具条不得放回原生 ComboBox。内联下拉设 `MinHeight = 0` 避免被全局 32px 撑高；可编辑下拉宽度需扣除模板右侧 27px 箭头与内边距，字号/宽高输入至少 68，否则数字被截断。
 - 自动识别选区不能在 UI 线程直接调用 UIA：独立 MTA 工作线程 + 最新请求合并，结果回到 UI 线程后才更新 hover；UIA 失败或返回更大区域时保留 Win32 结果。
 - 截图窗口启动后必须取得前台和键盘焦点，未完成选区时 Esc 直接关闭；否则快捷键唤起的 Topmost 窗口收不到按键。

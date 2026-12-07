@@ -12,6 +12,8 @@
 - 录制前后工具栏共用 `FloatingTools.RecordTime/RecordFps` 指标：时间 12pt Consolas/MinWidth 40、FPS 11pt 弱化色；文字菜单按钮统一 28 高并垂直居中。录制控制条最左侧为停止按钮，与选区工具栏的“开始录制”同位置；暂停时时间文字转橙色、完成录制时转蓝色。
 - `RecordingBar.Position` 通过 `Placement` 把 monitor/region 转成 DIP、用可见工具栏尺寸（扣除 6 DIP 阴影边距）调用 `FloatingLayout.Actions`，再转回物理像素；可见工具栏与录制前选区工具栏使用同一 8 DIP 间距，避免 6px 阴影边距和高 DPI 舍入造成的偏移。
 - `PlaybackWindow.CopyFile` 在 pending 模式先显示准备态：直接复制走分块异步 `FileStream` 并报告百分比，需要重编码时复用 `ExportTo` 的 FFmpeg 进度；完整与紧凑窗口都有进度条，复制期间禁用复制按钮并显示等待光标，进度按整数百分比节流；剪贴板写入放到独立 STA 线程并带 5 秒超时，成功后的临时文件在剪贴板失败时保留，避免复制后 Ctrl+V 无内容；关闭窗口会取消并等待复制任务，失败/取消删除临时文件。
+- 普通录制停止只留临时素材，复制/保存后才导出并登记历史，关闭未保存要清理；快速录制直接输出 MP4。控制条最左侧停止按钮与开始录制同位置；右侧 X/重录/拖拽，重录回到同区域选择并手动开始，录制中拖拽禁用；开始前保留遮罩到录制 UI 就绪。
+- 需要写系统临时目录的文件统一经 `TemporaryFiles.NewPath` 放到 `%TEMP%\DeskSnip` 子目录，不直接落在临时目录根；导出/录制的原子替换临时文件仍与目标同目录。当前使用者是 `PlaybackWindow` 的复制临时文件与 WebP 预览文件。
 - 刚停止的录制由 `AppController.OpenPendingRecording` 传入录制区域，`PlaybackWindow` 以 `inlineRegion` 模式显示为无标题栏、默认不置顶、任务栏可见的细边框浮层，保留时间轴、裁剪、音量和导出并增加关闭按钮/Esc；普通录制以 pending 模式只持有内部临时素材，保存后才登记历史；历史录像没有区域时仍打开普通窗口。pending 编辑器的“重新录制”替代“从头播放”：关闭编辑器并清理未保存素材后回到同一区域的选择界面，等待手动开始，不自动开录。
 - 录屏停止后 `OpenPendingRecording` 先隐藏 `RecordingBar` 并关闭标注叠加层，再显示 inline `PlaybackWindow`；回放窗口与 `RecordingRegionWindow` 共用 region + 4 px 窗口、2 px 蓝色边框、DPI 校正和精确位置，视频区在上、白色回放工具栏在选区下方。视频区首帧由 `VideoReader` 解码为 BGRA，保留到播放实际开始或用户定位，不能在 `MediaOpened` 的异步渲染完成前撤掉；媒体仍在加载时点击播放只记录请求，`FinishPlaybackLoad` 在 Source 就绪后执行，避免假播放状态。首帧前的格式通知允许 H.264 的 16 像素宏块对齐尺寸，并同步更新帧缓冲 stride；逻辑画面尺寸保持不变。进度条固定在视频区底部，任意位置按下即捕获鼠标并直接定位，保持按下即可拖动；`UpdateSeek` 显式调用 `Position`，暂停时也强制刷新画面，播放中拖动暂停、松开恢复原播放状态。
 - 回放 WebP 预览/探测有生命周期取消；回放和恢复实现 `IBackgroundWindow`，关闭及总退出取消并等待加载/导出/恢复，完成前不关进程，也不打开新的回放窗。
