@@ -81,8 +81,9 @@ DeskSnip 是一款运行在 Windows 10 / 11 x64 上的截图、标注、钉图�
 ### 下载运行
 
 1. 打开 [最新 Release](https://github.com/zouv/desk-snip/releases/latest)。
-2. 下载并解压 `DeskSnip_<version>_win-x64-unpack.zip`。
-3. 双击 `DeskSnip.exe` 启动。
+2. 选择下载：
+   - `DeskSnip_<version>_win-x64-setup.exe`：安装版，per-user 安装到 `%LOCALAPPDATA%\Programs\DeskSnip`，无需管理员权限，提供开始菜单 / 可选桌面快捷方式与卸载入口。
+   - `DeskSnip_<version>_win-x64-unpack.zip`：免安装版，解压后双击 `DeskSnip.exe`。
 
 > [!NOTE]
 > 请整体移动或复制解压后的文件夹，不要只移动 exe。程序启动后默认只在托盘运行，可从托盘菜单“打开主界面”打开主窗口。
@@ -145,7 +146,7 @@ sh manager.sh package   # 打包到 dist/dev 与 dist/release
 | `status` | 查看是否在运行（PID、exe、启动时间） |
 | `test` | 运行 xunit 测试；`--filter test-expression` 可指定测试 |
 | `verify` | 交付前总检：测试 + 严格编译 + 文档体检 |
-| `package` | 出包到 `dist/dev` 与 `dist/release`（含免安装 zip 与 SHA256SUMS） |
+| `package` | 出包到 `dist/dev` 与 `dist/release`（含免安装 zip、per-user setup 与 SHA256SUMS） |
 | `clean` | 清理 bin/obj、`dist/` 与运行时暂存 |
 | `doctor` | 检查 .NET SDK / PowerShell / 目标框架 |
 | `check-docs` | 文档体系机械体检（同 `sh check-docs.sh`） |

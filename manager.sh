@@ -77,7 +77,7 @@ desk-snip — manager.sh（本项目所有命令的唯一来源）
   status       查看是否在运行（pid、exe、启动时间）
   test         dotnet test (optional: --filter test-expression)
   verify       交付前总检：test + 严格编译（warnaserror）+ check-docs
-  package      出包到 dist/dev（Debug 调试包）与 dist/release（unpack/ + 免安装 zip + SHA256SUMS）
+  package      出包到 dist/dev（Debug 调试包）与 dist/release（unpack/ + 免安装 zip + per-user setup + SHA256SUMS）
   clean        清理 bin/obj、dist/、.runtime/staging
   doctor       检查 .NET SDK / PowerShell / 目标框架
   check-docs   文档体系机械体检（同 sh check-docs.sh）

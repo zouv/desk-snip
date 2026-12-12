@@ -4,9 +4,13 @@
 
 ## [未发布]
 
+### 新增
+
+- 新增 `DeskSnip_<版本>_win-x64-setup.exe` 安装包（Inno Setup 6）：per-user 安装到 `%LOCALAPPDATA%\Programs\DeskSnip`，无需管理员权限，提供开始菜单 / 可选桌面快捷方式与卸载入口；卸载保留用户数据。
+
 ### 变更
 
-- GitHub Release 只上传正式 zip 与 `SHA256SUMS.txt`；Debug 包（含 PDB / 构建日志）仍生成在本地 `dist/dev` 用于排障，但不再上传，`SHA256SUMS.txt` 只列上传资产。
+- GitHub Release 同时发布安装包、正式免安装 zip 与 `SHA256SUMS.txt`；Debug 包（含 PDB / 构建日志）仍生成在本地 `dist/dev` 用于排障，但不再上传，`SHA256SUMS.txt` 只列上传资产。
 
 ## [0.5.5] - 2026-12-07
 
