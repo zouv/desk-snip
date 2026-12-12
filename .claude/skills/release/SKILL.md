@@ -71,13 +71,13 @@ description: 一条命令发布 DeskSnip：校验并更新版本号、归档 CHA
    sh manager.sh package 2>&1 | tee ".runtime/release-$VERSION-package.log"
    ```
    失败时保留工作树并报告日志。若因实例占用失败，请用户关闭实例后重跑，不强杀。
-3. 校验三项资产存在且版本一致：
+3. 校验产物存在且版本一致：
    ```bash
    ls -l "dist/dev/DeskSnip_${VERSION}_win-x64-unpack-debug.zip" \
          "dist/release/DeskSnip_${VERSION}_win-x64-unpack.zip" \
          "dist/release/SHA256SUMS.txt"
    ```
-   `SHA256SUMS.txt` 必须包含两个 zip 的正确哈希；发布目录不得包含 `.env`、`.runtime`、测试结果、用户配置、历史或日志。
+   `SHA256SUMS.txt` 只含上传资产（正式 zip）的哈希；debug zip 仅本地排障，不上传。发布目录不得包含 `.env`、`.runtime`、测试结果、用户配置、历史或日志。
 
 ## 3. 提交、标签与推送
 
@@ -105,11 +105,10 @@ description: 一条命令发布 DeskSnip：校验并更新版本号、归档 CHA
 
 ## 4. 上传 GitHub Release
 
-1. 固定上传三项资产：debug zip、release zip、`SHA256SUMS.txt`。
+1. 固定上传两项资产：正式 zip、`SHA256SUMS.txt`；`dist/dev` 的 debug zip 仅本地排障，不上传。
 2. 如果 `gh release view "v$VERSION"` 已存在：
    ```bash
    gh release upload "v$VERSION" \
-     "dist/dev/DeskSnip_${VERSION}_win-x64-unpack-debug.zip" \
      "dist/release/DeskSnip_${VERSION}_win-x64-unpack.zip" \
      "dist/release/SHA256SUMS.txt" --clobber
    gh release edit "v$VERSION" --title "DeskSnip $VERSION" --notes-file .runtime/release-notes.md
@@ -117,7 +116,6 @@ description: 一条命令发布 DeskSnip：校验并更新版本号、归档 CHA
    否则新建：
    ```bash
    gh release create "v$VERSION" \
-     "dist/dev/DeskSnip_${VERSION}_win-x64-unpack-debug.zip" \
      "dist/release/DeskSnip_${VERSION}_win-x64-unpack.zip" \
      "dist/release/SHA256SUMS.txt" \
      --title "DeskSnip $VERSION" --notes-file .runtime/release-notes.md
@@ -126,11 +124,11 @@ description: 一条命令发布 DeskSnip：校验并更新版本号、归档 CHA
    ```bash
    gh release view "v$VERSION" --json tagName,url,assets
    ```
-   确认标题、标签及三个资产的名称和大小。上传失败时保留已推送提交与标签，报告可重试命令，不回滚或强推。
+   确认标题、标签及两个资产的名称和大小。上传失败时保留已推送提交与标签，报告可重试命令，不回滚或强推。
 
 ## 5. 收尾
 
 - 按 AGENTS §5 更新 HANDOFF/ROADMAP；已归档的未发布内容不重复保留，未实测项继续列入验收边界。
-- 向用户报告版本、提交、标签、Release URL、三个资产、验证与打包结果。
+- 向用户报告版本、提交、标签、Release URL、两个资产、验证与打包结果。
 - 真实桌面、混合 DPI、外部设备/服务等未实测项不得写成已验证。
 - 任一步失败都停在失败点，明确已生效操作，尤其推送与 Release；不能声称整套发布成功。

@@ -178,7 +178,6 @@ try {
     Write-Step '[5/6] SHA256'
     @(
         "$(Get-Sha256 $releaseZip) *$(Split-Path -Leaf $releaseZip)"
-        "$(Get-Sha256 $devZip) *$(Split-Path -Leaf $devZip)"
     ) | Set-Content -LiteralPath $releaseSha -Encoding ASCII
 
     Write-Step '[6/6] Publish'

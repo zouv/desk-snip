@@ -2,7 +2,8 @@
 
 ## 状态快照
 
-- 最近更新：2026-12-07。当前版本 0.5.5，`v0.5.5` 与 GitHub Release 已发布；本轮完成钉图滚轮按步长刻度对齐、录屏重录回到同区域手动开始、停止按钮移至控制条最左侧、回放编辑器改为“重新录制”、截图与录屏边框仅在蓝线及外侧响应拖拽并显示缩放光标，等待实机验收；2026-12-07 将录制复制与 WebP 预览临时文件改放 `%TEMP%\DeskSnip` 子目录；无进行中任务。
+- 最近更新：2026-12-12。当前版本 0.5.5，`v0.5.5` 与 GitHub Release 已发布；本轮完成钉图滚轮按步长刻度对齐、录屏重录回到同区域手动开始、停止按钮移至控制条最左侧、回放编辑器改为“重新录制”、截图与录屏边框仅在蓝线及外侧响应拖拽并显示缩放光标，等待实机验收；2026-12-07 将录制复制与 WebP 预览临时文件改放 `%TEMP%\DeskSnip` 子目录；无进行中任务。
+- 发布约定：GitHub Release 只上传正式 zip + `SHA256SUMS.txt`；`dist/dev` 的 debug zip 仅本地排障，不上传。
 - 远程 origin 已关联 https://github.com/zouv/desk-snip，本地 main 按用户要求推送并跟踪该远端。
 - 最后验证：2026-12-07 `sh manager.sh verify` 通过：完整 385 项测试、严格编译 0 警告、check-docs 全部通过；新增临时文件路径测试，并将 FfmpegTests 的增强录制时长断言改为对照会话实际录制时长，消除调度延迟导致的偶发失败。此前 2026-11-30 本轮新增滚轮刻度、录制控制条布局、回放重录回调及截图/录屏边框命中与光标测试；实际交互仍待人工验收。
 - 0.5.5 最新包：dist/release/DeskSnip_0.5.5_win-x64-unpack.zip 与 dist/dev/DeskSnip_0.5.5_win-x64-unpack-debug.zip；Release：https://github.com/zouv/desk-snip/releases/tag/v0.5.5。
