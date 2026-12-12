@@ -78,6 +78,7 @@
 - 功能来源和差异见 docs/03-功能对照.md；实现公开行为，使用独立代码和自制资源；不自动提交或推送。
 - 测試截图、录屏、配置、历史与日志不入库。截图坐标统一物理像素，WPF DIP 在边界转换。
 - 发布资产：GitHub Release 上传 `dist/release` 的正式 zip、per-user `setup.exe`（Inno Setup 6）与 `SHA256SUMS.txt`；`dist/dev` 的 `*-unpack-debug.zip`（含 PDB / 构建日志）仅本地排障，不上传；`SHA256SUMS.txt` 只列上传资产。
+- 包内文档白名单：release / debug 包只复制 README、面向使用者的 `docs/` 子集与 `licenses/`；不打包 AGENTS / ARCHITECTURE / ROADMAP / CHANGELOG / HANDOFF / `arch/`。
 
 ---
 

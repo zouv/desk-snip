@@ -87,11 +87,24 @@ function Write-ReadmeText([string]$Directory, [string]$Mode) {
 }
 
 function Copy-PackageDocs([string]$Directory) {
-    foreach ($name in @('README.md', 'AGENTS.md', 'ARCHITECTURE.md', 'ROADMAP.md', 'CHANGELOG.md')) {
-        Copy-Item -LiteralPath (Join-Path $Root $name) -Destination (Join-Path $Directory $name)
+    Copy-Item -LiteralPath (Join-Path $Root 'README.md') -Destination (Join-Path $Directory 'README.md')
+    # Ship only user-facing docs referenced by README. Never package AGENTS /
+    # ARCHITECTURE / ROADMAP / CHANGELOG / HANDOFF or the arch/ code map.
+    foreach ($relative in @(
+        'docs/00-目录.md',
+        'docs/02-使用说明.md',
+        'docs/03-功能对照.md',
+        'docs/04-联网服务协议.md',
+        'docs/05-第三方组件.md',
+        'docs/06-设置参考对照.md',
+        'docs/icons/desksnip-frosted-256.png'
+    )) {
+        $source = Join-Path $Root $relative
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing release document: $source" }
+        $target = Join-Path $Directory $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+        Copy-Item -LiteralPath $source -Destination $target -Force
     }
-    Copy-Item -LiteralPath (Join-Path $Root 'docs') -Destination $Directory -Recurse
-    Copy-Item -LiteralPath (Join-Path $Root 'arch') -Destination $Directory -Recurse
     Copy-Item -LiteralPath (Join-Path $Root 'licenses') -Destination $Directory -Recurse
 }
 
