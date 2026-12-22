@@ -21,7 +21,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 
 | 任务 | 首读 | 可忽略 | 入口小节 |
 |---|---|---|---|
-| 启动、托盘、热键、设置 | App.xaml.cs、AppController.cs、Windows/Hotkeys.cs、Windows/SystemIntegration.cs、Windows/PinFileChannel.cs、SettingsWindow.cs、SettingsWindow.Pages.cs、SettingsWindow.ReferenceControls.cs | 编码 | §2、§3、arch/preferences-and-saving.md |
+| 启动、托盘、热键、设置 | App.xaml.cs、AppController.cs、Windows/Hotkeys.cs、Windows/ControlChannel.cs、Windows/SystemIntegration.cs、Windows/PinFileChannel.cs、SettingsWindow.cs、SettingsWindow.Pages.cs、SettingsWindow.ReferenceControls.cs | 编码 | §2、§3、arch/preferences-and-saving.md |
 | 截图、坐标与取色 | Core/Geometry.cs、SelectionGeometry.cs、PixelColor.cs、CaptureWindow.cs、SelectionInfoBar.cs、PixelMagnifier.cs | 历史播放 | §2、§3、§4 |
 | 截图 / 编辑器 / 录屏排版 | App/FloatingToolbar.cs、InlineAnnotationBar.cs、AnnotationOptionsBar.cs、CaptureWindow.Redraw、SelectionInfoBar、EditorWindow、RecordingWindows | 编码与存储 | §2、§7 |
 | 标注、图像导出与变换 | Core/Annotations.cs、EditorWindow.cs、Imaging | 热键 | §2、§4 |
@@ -73,6 +73,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 | App/Imaging | 格式归一、原像素导出、标注合成、旋转与镜像 |
 | App/Windows | GDI 帧采集、Win32 热键/窗口适配 |
 | App/Windows/SystemIntegration.cs、PinFileChannel.cs | 当前账号的自启/图像右键入口及注册表回滚；有长度与超时限制的单实例图像命令 |
+| App/Windows/ControlChannel.cs | 隐藏控制窗口 `DeskSnipMain` 与注册消息 `DeskSnip.Control`，供外部工具触发截图 / 钉图显隐 |
 | App/Recording | MF 编码/解码、捕获循环、MP4 → GIF |
 | App/IBackgroundWindow.cs | 回放/恢复/联网窗口取消并等待后台任务后关闭的公共契约 |
 | Core/InterfaceLanguage.cs、TextCatalog.cs、Resources/English.xml | 支持的语言规则、产品文案与独立格式参数，界面切换不翻译用户内容 |
@@ -89,6 +90,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 | 任务 | 文件与符号 |
 |---|---|
 | 启动与单实例 | App.xaml.cs：OnStartup / OnExit；PinFileChannel.Send / ListenAsync / Dispose；SystemIntegrationChange.Commit / Dispose |
+| 外部控制消息 | Windows/ControlChannel.cs：WindowTitle / MessageName / ActionCapture / ActionTogglePins / Hook；AppController 构造函数接线与 Dispose |
 | 控制台与托盘 | MainWindow.xaml；AppController.Show / RequestExit / ApplyTrayAppearance / RunTrayAction |
 | 截图自动识别 | CaptureTargetReader.Snapshot；CaptureTargets.At；UiAutomationTargetReader.ElementAt；CaptureWindow.UpdateHover / QueueUiAutomation / UiAutomationLoop | 编码 | §3 |
 | 截图与选区交互 | AppController.Select / CompleteCapture / LongScreenshot / RecordRegion；CaptureWindow.BeginInteraction / UpdateInteraction / SetSelection / BeginRightDrag / UpdateRightDrag / BeginInlineEdit / BuildInlineOutput / SwitchToRecording / ResumeFromLongScreenshot；LongScreenshotBar；SelectionGeometry.Transform / AdjustEdge / TryParse |
@@ -118,15 +120,12 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 - **统一图标**：矢量源生成 16–256 ICO/PNG → EXE ApplicationIcon 与内嵌资源 → 冻结的独立 BitmapSource 和托盘图标 → SourceInitialized 设置大小 HICON。DPI 或 ShowInTaskbar 改变后刷新，进程 AppUserModelID 保持一致。
 
 - **截图**：Select 隐藏控制台/编辑器 → CapturePair 同帧取干净图/指针图 → CaptureWindow 选择图源并处理检测、放大镜和鼠标 → Crop → CompleteCapture 分派输出。未框选时用 Win32/UIA 定位最小目标；工具按钮直接 BeginInlineEdit，输出 InlineOutput；未完成选区 Esc 取消，Loaded 强制前台焦点。G 双向切换截图/录屏：前向携带标记并隐藏冻结画面；录屏选区确定后框外可操作其它窗口、仅边框可调、Esc 退出，反向恢复冻结画面并转回标注；工具栏靠选区左下，拖拽按钮移动面板，标注中拖边框会保留并裁剪标记，AnnotationListBar 在左侧列出标记；画布双击复制关闭。右键短按取消（标注画布短按不取消），长按 RightDrag 移动选区并留画布。截图转钉图传合成图、干净底图与 AnnotationDocument，OpenPin 激活钉图。复制按 DPI 缩小，保存原像素；取消免确认。
-- **精确选区**：物理鼠标点 → HitTest 边角/内部 → Transform 约束移动/缩放 → SetSelection/Redraw。Space 切换调整与临时移动时以当前选区重新设锚点，防止跳变。四项数值先一起校验再应用，颜色刷新保留尚未应用的输入。
 - **浮动工具**：Redraw 将物理选区转为 DIP → 测量工具 → FloatingLayout 外侧优先定位并避让；尺寸标签展开后重新定位。标注入口使用 CaptureAction 映射初始工具，输出仍经同一 CompleteCapture / EditorWindow 链路。
 - **标注**：鼠标坐标转图像像素 → 不可变 Annotation → 文档快照 → DrawingContext → 原尺寸 RenderTargetBitmap。活动工具按类别命中同类标注，点击即可选中；空心形状只命中描边，填充形状命中填充区；选中形状显示四角与四边中点调整柄，可拖边柄单独改宽高或在子栏输入宽/高，箭头/直线显示端点柄，拖动经预览后一次替换提交。文字就地 TextBox 输入，提交后生成/替换 Text/Watermark；样式支持颜色、粗细、填充、线型、箭头、透明度、效果、粗斜体、字体/字号、方角/圆角及 0–400 px 半径。显示缩放与输出分离。截图/钉图用 AnnotationCanvas + InlineAnnotationBar 就地编辑；主栏含“选择”，进入截图标注默认选择（开启记忆则恢复上次工具）；分组主区域用组默认工具，右侧箭头 / 右键切换，经 AnnotationToolDefaults + MarkToolDefaults 持久化。AnnotationOptionsBar 按当前工具重建子栏（形状含形状/填充/线型/线宽/圆角/宽高/颜色；线条/画笔/文字各有控件），与“标注样式”菜单共享画布状态。ChangeStyle / ChangeAppearance / ChangeCorner 后把当前值快照进 MarkToolStyles（按组），切换工具时恢复；共享颜色只保留一个值。完整 EditorWindow 工具栏不提供选择按钮。
 - **对象拖动**：记录选中对象/起点 → 根据实际绘制范围限制位移 → PreviewMove 仅产生预览 → 松开时替换对象或追加副本，仅提交一次。选中框/拖动预览不进入导出；Document.Revision 仅随文档操作改变，选择和默认样式不产生重复历史。
 - **钉图**：PinWorkspace 保存图片/原图与 pins.json → PinWindow 应用位置、透明度、置顶和锁定 → 状态延迟落盘。Space / E 或右键“继续标注”进入编辑，Space / Enter 合成写回，Esc 取消；编辑期间禁用移动/缩放/替换。继承截图时保留 editableBase + editableDocument，编辑画布使用文档 Clone，提交才替换运行期文档；隐藏工具栏或钉图不销毁画布，换图/变换由 Replace 清除旧文档。标注栏在图片左下，PinInlineActions 复用 OCR、联网识别、保存、更多、拖拽和复制；左侧列表及主/子栏与截图一致，随前台显隐。普通状态右键短按执行原动作，无自定义 RightDrag 时长按移动，经 MoveRequested 兼容多选且尊重锁定。选中边框、缩放/透明度提示、单击外部取消选中见 §4；右键菜单带主题图标和快捷键。Esc 直关；左键双击在任何标注工具下先合成、撤销首下误画，再复制并关闭。穿透由独立工具栏或主窗口/托盘解除；设置与管理器共用恢复偏好。
 - **录制**：选区 → CaptureWindow 录屏工具栏（普通/快速、帧率、麦克风/系统声音、格式；开始按钮在左侧，工具栏靠左）→ 选区阶段可用标记工具，标注保存在透明画布并在开始时交给 RecordingAnnotationOverlay → AppController.RecordRegion 保留选区遮罩，等录制边框/控制条/叠加层就绪后再关闭选区并等待采集启动，消除桌面空档 → 专用线程 GDI BGRA → 基础 MF/GIF 或约 2 秒 MF 片段 + 独立 WASAPI 音轨 → FFmpeg 合并/混音/导出 → 原子提交目标和历史。录制中控制条的标记按钮切换叠加层工具，叠加层无工具时点击穿透；标注随实时画面一起被捕获。暂停不进入成片；增强素材与历史分开保留。普通模式将格式写回设置；快捷模式固定 MP4 并使用快速目录/模板。控制条左侧停止按钮与“开始录制”同位置；右侧为 X/重录/拖拽，重录回到同区域选择并手动开始；拖拽录制中禁用，移除更多菜单。普通录制停止只保留临时素材并打开 pending PlaybackWindow，复制/保存后才导出并登记历史，关闭未保存清理；快速模式直接输出 MP4；普通结束以紧凑浮层覆盖录制区域（细边框、默认不置顶可切换、任务栏图标、底部可拖动；播放/进度/倍速/格式/剪辑/音量/保存），快捷模式不打开，也不自动弹出主界面。历史录像仍用普通窗口。
 - **联网识别**：明确请求 → PNG/文字和语言 JSON → 可配置 HttpClient → 校验操作/大小/资产 → 先本地保存再显示结构化编辑器 → 校对/文件导出。打开窗口和恢复不联网，失败/取消不替换旧结果；细节见 arch/recognition-service.md。
-- **退出**：托盘/窗口或命名 Stop 事件 → 取消并等待 GIF 转换 → 完成录制 → IBackgroundWindow 取消并等待回放/恢复/联网任务 → 保存钉图并正常关闭窗口 → 释放热键、托盘及单实例句柄。
-- **设置保存**：ReadValues 克隆并整体验证 → 密钥事务 → SystemIntegrationChange 修改已变更的专属入口 → LocalStore 原子保存 → 提交系统入口 → 刷新主题/钉图/托盘/热键；保存失败回滚凭据与注册表值。读取/切页不修改系统配置。设置窗口不置顶；仅快捷键输入框聚焦时暂停全局热键，失焦后恢复。
 
 ## 4. 接口契约
 
@@ -148,6 +147,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 - InputBindingCatalog 分八个场景，未开放钉图类型不允许启用键位；BuiltinShortcuts/PinMouseBindings/GlobalMouseBindings 为可空独立列表，空键表示清除默认，null 保留默认/旧配置。Core 验证别名及小键盘合并冲突；局部场景优先于通用键位。
 - 首次载入缺少钉图恢复/历史字段的旧配置时，AdoptLegacyPinPreferences 沿用工作区原值，再 Configure；明确的新偏好优先，迁移不得降低旧上限或开启原已关闭的启动恢复。
 - PinFileChannel 仅允许当前账号，UTF-8 路径长度为 1–32768 字节；连接后 3 秒内收齐帧，残缺/非法输入关闭连接并继续监听，Dispose 关闭并等待监听任务。
+- 隐藏窗口 `DeskSnipMain` + 注册消息 `DeskSnip.Control` 支持外部截图 / 钉图显隐，契约见 arch/preferences-and-saving.md。
 - 快捷键输入框聚焦后用 `ShortcutEditRules.Resolve` 判定：Esc / Backspace 恢复进入前的值，Delete 清空，纯修饰键忽略，其余组合立即写入并移出焦点；仅快捷键输入框聚焦时 AppController 暂停全局热键，失焦后恢复。
 - 截图工具按钮进入 `CaptureWindow.BeginInlineEdit`（未指定工具时默认“选择”，记忆开启则用上次工具），标注画布覆盖固定选区；复制/保存/钉图/识别由 `BuildInlineOutput` 合成。`InlineAnnotationBar` 固定在选区左下，截图栏紧贴其右；拖拽按钮移面板，标注中仅在蓝线及外侧拖边框保留裁剪标记；左侧 `AnnotationListBar` 可选标记。选区内右键短按取消，长按 200ms 且移动 4 px 后拖动；标注/录屏画布上的短按不取消，移动直接更新 Selection，不能 SetSelection 重建画布。
 - `PinWindow.BeginInlineEdit` 在 editableBase 上以文档 Clone 编辑；CommitInlineEdit 合成并保存底图/文档，Cancel 丢弃副本，Replace 在换图/变换时清空旧文档。Space / Enter 提交，Esc 取消；隐藏钉图只提交待输入文字并隐藏 Popup，不取消编辑。PinInlineActions 的 OCR/复制/保存经 CurrentInlineOutput 包含未提交标记；编辑期间仍拦截移动、缩放、替换、关闭和右键菜单。

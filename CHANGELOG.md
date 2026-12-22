@@ -2,10 +2,11 @@
 
 计划与完成度见 ROADMAP.md；版本号只在 Directory.Build.props 维护。
 
-## [未发布]
+## [0.6.0] - 2026-12-23
 
 ### 新增
 
+- 新增外部控制消息支持：AutoHotkey 等外部工具可向隐藏窗口 `DeskSnipMain` 投递 `DeskSnip.Control` 消息（`lParam=0x44534E31`），`wParam=1` 触发截图、`wParam=2` 显示 / 隐藏全部钉图；仅在 DeskSnip 已运行时生效，行为与托盘入口一致。
 - 新增 `DeskSnip_<版本>_win-x64-setup.exe` 安装包（Inno Setup 6）：per-user 安装到 `%LOCALAPPDATA%\Programs\DeskSnip`，无需管理员权限，提供开始菜单 / 可选桌面快捷方式与卸载入口；卸载保留用户数据。
 
 ### 变更

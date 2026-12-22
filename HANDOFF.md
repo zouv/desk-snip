@@ -2,14 +2,14 @@
 
 ## 状态快照
 
-- 最近更新：2026-12-12。当前版本 0.5.5，`v0.5.5` 与 GitHub Release 已发布；本轮完成钉图滚轮按步长刻度对齐、录屏重录回到同区域手动开始、停止按钮移至控制条最左侧、回放编辑器改为“重新录制”、截图与录屏边框仅在蓝线及外侧响应拖拽并显示缩放光标，等待实机验收；2026-12-07 将录制复制与 WebP 预览临时文件改放 `%TEMP%\DeskSnip` 子目录；无进行中任务。
+- 最近更新：2026-12-23。当前版本 0.6.0；本轮完成外部控制消息支持（隐藏窗口 `DeskSnipMain` + `DeskSnip.Control`，`wParam=1` 截图、`wParam=2` 切换钉图显隐）。此前完成钉图滚轮按步长刻度对齐、录屏重录回到同区域手动开始、停止按钮移至控制条最左侧、回放编辑器改为“重新录制”、截图与录屏边框仅在蓝线及外侧响应拖拽并显示缩放光标，等待实机验收；2026-12-07 将录制复制与 WebP 预览临时文件改放 `%TEMP%\DeskSnip` 子目录；无进行中任务。
 - 发布约定：GitHub Release 上传正式 zip、per-user setup.exe 与 `SHA256SUMS.txt`；`dist/dev` 的 debug zip 仅本地排障，不上传。2026-12-12 修正包内文档白名单：不再带开发文档。
 - 远程 origin 已关联 https://github.com/zouv/desk-snip，本地 main 按用户要求推送并跟踪该远端。
-- 最后验证：2026-12-07 `sh manager.sh verify` 通过：完整 385 项测试、严格编译 0 警告、check-docs 全部通过；新增临时文件路径测试，并将 FfmpegTests 的增强录制时长断言改为对照会话实际录制时长，消除调度延迟导致的偶发失败。此前 2026-11-30 本轮新增滚轮刻度、录制控制条布局、回放重录回调及截图/录屏边框命中与光标测试；实际交互仍待人工验收。
-- 0.5.5 最新包：dist/release/DeskSnip_0.5.5_win-x64-unpack.zip 与 dist/dev/DeskSnip_0.5.5_win-x64-unpack-debug.zip；Release：https://github.com/zouv/desk-snip/releases/tag/v0.5.5。
+- 最后验证：2026-12-23 `sh manager.sh verify` 通过：完整 386 项测试、严格编译 0 警告、check-docs 全部通过；新增外部控制消息回归（ControlChannelTests）。此前 2026-12-07 完整 385 项测试通过；更早轮次新增滚轮刻度、录制控制条布局、回放重录回调及截图/录屏边框命中与光标测试；实际交互仍待人工验收。
+- 0.6.0 最新包：dist/release/DeskSnip_0.6.0_win-x64-unpack.zip、DeskSnip_0.6.0_win-x64-setup.exe 与 SHA256SUMS.txt；Debug 包在 dist/dev/DeskSnip_0.6.0_win-x64-unpack-debug.zip；Release：https://github.com/zouv/desk-snip/releases/tag/v0.6.0。
 - 用户已确认中英文切换；旧版任务栏图标正常。毛玻璃版图标的程序/窗口/托盘/任务栏效果待实机查看。0.3.0 发布轮完成版本与发布文档更新，并实机验证钉图交互；截图选区验收仍待人工操作。
 - PixPin 实机对照仍未完成。此前桌面操作被物理 Escape 中止，未更改 PixPin 配置；继续时重新选择窗口。上次独立测试窗口信息见 .runtime/blue-visual-run.json。
-- 本轮验证记录：.runtime/release-0.5.4-verify.log、release-0.5.4-package.log；较早轮次见 release-0.4.x / 0.5.x 同名日志。日志与测试截图均不入库。
+- 本轮验证记录：.runtime/release-0.6.0-verify.log、release-0.6.0-package.log；较早轮次见 release-0.4.x / 0.5.x 同名日志。日志与测试截图均不入库。
 
 ## 后续 · PixPin 实机对照待继续
 

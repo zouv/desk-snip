@@ -24,6 +24,7 @@ internal sealed partial class AppController : IDisposable
     private readonly Forms.NotifyIcon tray;
     private Icon icon;
     private readonly Hotkeys hotkeys;
+    private readonly ControlChannel control;
     private bool hotkeysDisabled;
     private bool hotkeysSuspended;
     private DateTime lastTrayDoubleClick;
@@ -64,6 +65,11 @@ internal sealed partial class AppController : IDisposable
         Profiles = new CaptureProfiles(dataRoot);
         Window = new MainWindow(this); System.Windows.Application.Current.MainWindow = Window;
         hotkeys = new Hotkeys(new WindowInteropHelper(Window).EnsureHandle());
+        control = new ControlChannel(new Dictionary<int, Action>
+        {
+            [ControlChannel.ActionCapture] = () => { if (!Exiting) Capture(); },
+            [ControlChannel.ActionTogglePins] = () => { if (!Exiting) TogglePins(); }
+        });
         icon = TrayIcon(); tray = new Forms.NotifyIcon { Icon = icon, Text = L.Get("DeskSnip · 截图 / 钉图 / 录屏"), Visible = true };
         var menu = new Forms.ContextMenuStrip();
         Add(menu, L.Get("打开主界面"), Show); Add(menu, L.Get("截取屏幕"), Capture); Add(menu, L.Get("钉住剪贴板"), PinClipboard); Add(menu, L.Get("录制 / 暂停"), Record);
@@ -613,5 +619,5 @@ internal sealed partial class AppController : IDisposable
         tray.Visible = false; Window.Close(); System.Windows.Application.Current.Shutdown();
     }
     private void Refresh() { if (!Exiting) Window.Refresh(); }
-    public void Dispose() { AnnotationToolDefaults.Changed -= SaveToolDefaults; AnnotationStylePersistence.Changed -= SaveToolStyles; StopPinSelectionWatch(); CloseRecordingOverlay(); globalMouse?.Dispose(); gestureOverlay?.Close(); trayClickTimer.Stop(); hotkeys.Dispose(); tray.Dispose(); icon.Dispose(); }
+    public void Dispose() { AnnotationToolDefaults.Changed -= SaveToolDefaults; AnnotationStylePersistence.Changed -= SaveToolStyles; StopPinSelectionWatch(); CloseRecordingOverlay(); globalMouse?.Dispose(); gestureOverlay?.Close(); trayClickTimer.Stop(); control.Dispose(); hotkeys.Dispose(); tray.Dispose(); icon.Dispose(); }
 }

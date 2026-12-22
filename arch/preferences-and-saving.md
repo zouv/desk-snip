@@ -1,5 +1,7 @@
 # 配置与保存
 
+- 退出：托盘/窗口或命名 Stop 事件 → 取消并等待 GIF 转换 → 完成录制 → IBackgroundWindow 取消并等待回放/恢复/联网任务 → 保存钉图并正常关闭窗口 → 释放热键、托盘及单实例句柄。
+- 设置保存：ReadValues 克隆并整体验证 → 密钥事务 → SystemIntegrationChange 修改已变更的专属入口 → LocalStore 原子保存 → 提交系统入口 → 刷新主题/钉图/托盘/热键；保存失败回滚凭据与注册表值。读取/切页不修改系统配置。设置窗口不置顶；仅快捷键输入框聚焦时暂停全局热键，失焦后恢复。
 - `AppPreferences` / `ReferencePreferences` 扩展 AppSettings；OnDeserializing 补旧配置默认值，Validate 校验枚举、颜色、范围和模板，Clone 深复制动作列表。可保存的参考项都有实际消费入口，不可用项只显示说明。
 - `AdoptLegacyPinPreferences` 仅为缺失的恢复/历史字段沿用 pins.json 原值，AppController 在 Configure 前原子保存迁移；新版明确值始终优先，避免初次升级启动后降上限清理旧图或恢复已禁用的钉图。
 - `ImageSaving.SaveNaming` 展开时间/尺寸/类型/标题模板，再净化文件名与设备保留名。`ChoosePath` 在指定管理目录添加数字后缀，只有覆盖选项开启时复用同名目标。
@@ -13,6 +15,7 @@
 - `InterfaceLanguage` 的系统/中文/English 选项保留草稿，AppController 仅保存成功后 L.Apply。ProductWindow 只刷新产品显示文字；SettingsWindow 同步所有独立页与专用快捷键显示，ChoiceItem 的标签弱订阅语言变化，Value/用户标题不变。服务源/目标语言与 OCR 语言各自独立。
 - `ControlStyles.xaml` 在应用级与设置窗口同时合并，统一全局下拉、勾选、单选、页签与数据表格的深浅背景；设置窗口保留自身合并以支持独立主题资源。`FitLeft` 按可用宽度约束输入，Row 的 minimumEditorWidth 为鼠标组合保留 320 DIP，避免最小窗口截断修饰键；NumberInput 提供带边界的上下调整。内置页签使用 WrapPanel 保持原顺序，选中页签字重仅作用于页签文字。UI 验证等待布局完成后截取页首/页底。
 - 联网服务页在 partial 文件接线；语言位于系统页，凭据保留到保存事务。读取、切页、恢复本页和导出不写密钥；恢复服务默认只丢弃待保存的新密钥输入，清除已存密钥仍需勾选明确选项后保存。
+- 外部控制：`ControlChannel` 创建隐藏 `HwndSource`（标题 `DeskSnipMain`，0×0、无样式）并注册消息 `DeskSnip.Control`；`lParam=0x44534E31` 为约定值，`wParam=1` 调用 `Capture()`（截图）、`wParam=2` 调用 `TogglePins()`（显示 / 隐藏全部钉图），未知动作或魔术值不符忽略。`AppController` 构造时创建并接线，`Exiting` 时不再分派新动作，`Dispose` 卸载钩子并释放窗口。应用未运行时窗口不存在，调用方忽略；外部工具需同权限运行，否则 UIPI 拦截；不启动第二进程、不复制开关逻辑。
 - `Hotkeys.Apply` 注册基础三动作和额外全局动作；托盘单击/双击/中键按偏好执行，双击取消延迟单击。ApplyTrayAppearance 支持图标模式/颜色；若录制中隐藏托盘，显示停止工具栏。设置保存后若托盘已隐藏且主窗口不可见，非录制状态显示主窗口，避免无入口。设置窗口打开期间 AppController 暂停全局热键（hotkeysSuspended），关闭后按最新配置恢复，避免录入组合被 WM_HOTKEY 抢占。热键暂停仅解除注册，不丢动作配置。
 - `CapturePreferenceRules` 为检测边距/外部点击扩展/颜色顺序/复制缩放提供 Core 规则；CaptureWindow / PixelMagnifier 消费检测、辅助线、边框/锚点、指针、放大镜和鼠标偏好。PinPreferenceRules 独立控制锁定限制与缩放基准点，PinWindow 应用步长、位置、背景/阴影、原图输出和穿透工具栏生命周期。
 - `SystemIntegrationChange` 只在保存变化的 StartWithWindows / ExplorerContextMenu 时修改 HKCU 专属入口，失败回滚；App 默认只在托盘运行，--background 保留后台自启兼容，--pin-file 可走 PinFileChannel 通知已有实例。测试不得修改真实启动/右键配置。`ScreenshotCloseConfirmation` 仅作为旧配置字段保留，取消截图不再二次确认，也不在设置页暴露。
