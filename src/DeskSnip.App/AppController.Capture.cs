@@ -25,7 +25,7 @@ internal sealed partial class AppController
             if (preset.FixedPosition && (preset.Shape == CaptureShape.Rectangle || preset.Shape == CaptureShape.Ellipse))
             {
                 selecting = true; var open = editors.Where(e => e.IsVisible).ToArray(); foreach (var editor in open) editor.Hide();
-                try { await Task.Delay(150); if (Exiting) return; var image = CaptureMasks.Apply(ScreenCapture.Capture(initial, preset.Cursor), preset.Shape); Profiles.Remember(initial, Store.Settings.ScreenshotAreaHistoryLimit); CompleteCapture(image, CaptureAction.Edit, initial); }
+                try { await WaitForCaptureVisibility(visible || open.Length > 0 || preset.DelaySeconds > 0); if (Exiting) return; var image = CaptureMasks.Apply(ScreenCapture.Capture(initial, preset.Cursor), preset.Shape); Profiles.Remember(initial, Store.Settings.ScreenshotAreaHistoryLimit); CompleteCapture(image, CaptureAction.Edit, initial); }
                 finally { selecting = false; if (!Exiting) foreach (var editor in open) if (editors.Contains(editor)) editor.Show(); }
             }
             else { var selected = await Select(false, initial, preset.Cursor, preset.Shape); if (selected.Image != null) CompleteCapture(selected.Image, selected.Action, selected.Region, selected.AnnotationBase, selected.Annotations); }

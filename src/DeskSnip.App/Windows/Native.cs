@@ -53,6 +53,8 @@ internal static class Native
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll")] internal static extern IntPtr CopyIcon(IntPtr icon);
+    [DllImport("dwmapi.dll")] internal static extern int DwmFlush();
     [DllImport("ole32.dll")] internal static extern int CoInitializeEx(IntPtr reserved, uint mode);
     [DllImport("ole32.dll")] internal static extern void CoUninitialize();
 }

@@ -123,12 +123,13 @@ public class CaptureUiTests
         var canvas = content.Children.OfType<Canvas>().Single();
         var info = canvas.Children.OfType<SelectionInfoBar>().Single();
         info.SetExpanded(expanded); content.UpdateLayout();
-        var actions = canvas.Children.OfType<FloatingToolbar>().Single(p => p.Name == "CaptureActions");
-        var modes = canvas.Children.OfType<FloatingToolbar>().Single(p => p.Name == "CaptureModes");
+        var actions = Descendants(content).OfType<FloatingToolbar>().Single(p => p.Name == "CaptureActions");
+        var panel = Descendants(content).OfType<AnnotationPanel>().Single(p => p.Main == actions);
+        var modes = Descendants(content).OfType<FloatingToolbar>().Single(p => p.Name == "CaptureModes");
         var infoRect = new Rect(Canvas.GetLeft(info), Canvas.GetTop(info), info.ActualWidth, info.ActualHeight);
-        var actionRect = new Rect(Canvas.GetLeft(actions), Canvas.GetTop(actions), actions.ActualWidth, actions.ActualHeight);
+        var actionRect = new Rect(Canvas.GetLeft(panel), Canvas.GetTop(panel), panel.ActualWidth, panel.ActualHeight);
         var modeRect = new Rect(Canvas.GetLeft(modes), Canvas.GetTop(modes), modes.ActualWidth, modes.ActualHeight);
-        Assert.True(info.ActualWidth > 0 && actions.ActualWidth > 0);
+        Assert.True(info.ActualWidth > 0 && panel.ActualWidth > 0);
         Assert.True(new Rect(new Point(), size).Contains(infoRect));
         Assert.True(new Rect(new Point(), size).Contains(actionRect));
         Assert.True(new Rect(new Point(), size).Contains(modeRect));
@@ -155,21 +156,21 @@ public class CaptureUiTests
             Assert.True(window.AllowsTransparency); Assert.Same(Brushes.Transparent, window.Background);
             var content = (Grid)window.Content; content.Measure(new Size(800, 500)); content.Arrange(new Rect(0, 0, 800, 500)); content.UpdateLayout();
             window.SetSelection(new PixelRect(40, 40, 400, 300)); content.UpdateLayout();
-            var buttons = Descendants(content).OfType<Button>().ToArray();
-            var shape = buttons.Single(button => (AutomationProperties.GetName(button) ?? "").StartsWith("录制标注：形状"));
+            var recordBar = Descendants(content).OfType<FloatingToolbar>().Single(toolbar => toolbar.Name == "CaptureRecordActions");
+            var buttons = Descendants(recordBar).OfType<Button>().ToArray();
+            var shape = buttons.Single(button => (AutomationProperties.GetName(button) ?? "").StartsWith("形状工具"));
             Assert.True(shape.IsEnabled);
-            ((Action)shape.Tag!)(); Assert.Equal(AnnotationKind.Rectangle, window.RecordingMarkingKind);
+            ((Action)shape.Tag!)(); Assert.Equal(AnnotationToolDefaults.Get("Rectangle", AnnotationKind.Rectangle), window.RecordingMarkingKind);
             Assert.NotNull(window.RecordingCanvas); Assert.True(window.RecordingCanvas!.IsHitTestVisible);
             window.RecordingCanvas.Document.Add(new Annotation(AnnotationKind.Rectangle, new[] { new PixelPoint(5, 5), new PixelPoint(50, 40) }, 0xffff0000, 3));
             window.RecordingCanvas.Refresh();
             Assert.Single(window.RecordingAnnotations);
             content.UpdateLayout();
-            Assert.Equal(AnnotationKind.Rectangle, window.RecordingMarkingKind);
+            Assert.Equal(AnnotationToolDefaults.Get("Rectangle", AnnotationKind.Rectangle), window.RecordingMarkingKind);
             Assert.Same(FloatingTools.Selected, shape.Background);
             Preview(content, 800, 500, "recording-markup.png");
-            var exit = buttons.Single(button => AutomationProperties.GetName(button) == "移动选区 / 结束标注");
+            var exit = buttons.Single(button => AutomationProperties.GetName(button) == "选择");
             exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Assert.Null(window.RecordingMarkingKind); Assert.False(window.RecordingCanvas!.IsHitTestVisible);
-            var recordBar = Descendants(content).OfType<FloatingToolbar>().Single(toolbar => toolbar.Name == "CaptureRecordActions");
             var start = recordBar.Items.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "开始录制");
             Assert.InRange(recordBar.Items.Children.IndexOf(start), 0, 1);
             var dot = Assert.IsType<System.Windows.Shapes.Ellipse>(start.Content);
@@ -193,7 +194,8 @@ public class CaptureUiTests
             window.SetSelection(new PixelRect(40, 40, 400, 300)); content.UpdateLayout();
             window.BeginInlineEdit(null);
             Assert.Null(window.InlineCanvas!.Kind); Assert.Null(window.LastInlineTool);
-            var select = Descendants(content).OfType<InlineAnnotationBar>().Single().Items.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "选择");
+            var actions = Descendants(content).OfType<FloatingToolbar>().Single(bar => bar.Name == "CaptureActions");
+            var select = actions.Items.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "选择");
             Assert.Same(FloatingTools.Selected, select.Background);
         }
         finally { window.Close(); }
@@ -207,6 +209,14 @@ public class CaptureUiTests
         finally { remembered.Close(); }
     });
 
+    [Fact] public void CursorFrameLoadsLazilyOnlyWhenCursorVisible() => ImagingTests.Sta(() =>
+    {
+        var clean = Image(20, 12); var cursor = Image(20, 12); var calls = 0;
+        var hidden = new CaptureWindow(clean, new PixelRect(0, 0, 20, 12), false, settings: new AppSettings { ScreenshotUiDetection = "None", ScreenshotCursorVisible = false }, desktopWithCursorLoader: () => { calls++; return cursor; });
+        try { Assert.Same(clean, hidden.SelectedDesktop); Assert.Equal(0, calls); } finally { hidden.Close(); }
+        var shown = new CaptureWindow(clean, new PixelRect(0, 0, 20, 12), false, settings: new AppSettings { ScreenshotUiDetection = "None", ScreenshotCursorVisible = true }, desktopWithCursorLoader: () => { calls++; return cursor; });
+        try { Assert.Same(cursor, shown.SelectedDesktop); Assert.Equal(1, calls); } finally { shown.Close(); }
+    });
     [Fact] public void InlineSelectionEdgeDragUsesOnlyBorderOutsideAndShowsResizeCursor() => ImagingTests.Sta(() =>
     {
         var window = new CaptureWindow(Image(800, 500), new PixelRect(0, 0, 800, 500), false);
@@ -264,13 +274,15 @@ public class CaptureUiTests
             window.BeginInlineEdit(AnnotationKind.Rectangle); content.UpdateLayout();
             window.InlineCanvas!.Document.Add(new Annotation(AnnotationKind.Rectangle, new[] { new PixelPoint(10, 10), new PixelPoint(80, 60) }, 0xffff0000, 3)); window.InlineCanvas.Refresh(); content.UpdateLayout();
             Preview(content, 1200, 800, "inline-toolbar.png");
-            var actions = Descendants(content).OfType<FloatingToolbar>().Single(bar => bar.Name == "CaptureActions");
-            var inline = Descendants(content).OfType<InlineAnnotationBar>().Single();
+            var panel = Descendants(content).OfType<AnnotationPanel>().Single(p => p.Main.Name == "CaptureActions");
+            var actions = panel.Main;
+            var panelRect = panel.TransformToAncestor(content).TransformBounds(new Rect(new Point(), panel.RenderSize));
+            Assert.Equal(40, panelRect.Left, 1);
+            Assert.NotNull(panel.Options); Assert.Equal(Visibility.Visible, panel.Options!.Visibility);
+            var optionsRect = panel.Options.TransformToAncestor(content).TransformBounds(new Rect(new Point(), panel.Options.RenderSize));
             var actionRect = actions.TransformToAncestor(content).TransformBounds(new Rect(new Point(), actions.RenderSize));
-            var inlineRect = inline.TransformToAncestor(content).TransformBounds(new Rect(new Point(), inline.RenderSize));
-            Assert.Equal(40, inlineRect.Left, 1);
-            Assert.True(actionsRectIsRightOf(inlineRect, actionRect), $"inline={inlineRect} actions={actionRect}");
-            Assert.True(Math.Abs(inlineRect.Top - actionRect.Top) < 1, $"inline={inlineRect} actions={actionRect}");
+            Assert.True(optionsRect.Top >= actionRect.Bottom - 1, $"options={optionsRect} actions={actionRect}");
+            Assert.True(Math.Abs(optionsRect.Left - actionRect.Left) < 2, $"options={optionsRect} actions={actionRect}");
             var list = Descendants(content).OfType<AnnotationListBar>().Single();
             Assert.Equal(Visibility.Visible, list.Visibility);
             var listRect = list.TransformToAncestor(content).TransformBounds(new Rect(new Point(), list.RenderSize));
@@ -441,8 +453,9 @@ public class CaptureUiTests
         {
             var content = (Grid)window.Content; content.Measure(new Size(1200, 800)); content.Arrange(new Rect(0, 0, 1200, 800)); content.UpdateLayout();
             window.SetSelection(new PixelRect(300, 80, 400, 220)); content.UpdateLayout();
-            var actions = Descendants(content).OfType<FloatingToolbar>().Single(bar => bar.Name == "CaptureActions");
-            var rect = actions.TransformToAncestor(content).TransformBounds(new Rect(new Point(), actions.RenderSize));
+            var panel = Descendants(content).OfType<AnnotationPanel>().Single(p => p.Main.Name == "CaptureActions");
+            var actions = panel.Main;
+            var rect = panel.TransformToAncestor(content).TransformBounds(new Rect(new Point(), panel.RenderSize));
             Assert.Equal(300, rect.Left, 1);
             Assert.True(rect.Top >= 300);
             var buttons = Descendants(actions).OfType<Button>().ToArray();
@@ -591,11 +604,11 @@ public class CaptureUiTests
         {
             var content = (Grid)window.Content; content.Measure(new Size(400, 300)); content.Arrange(new Rect(0, 0, 400, 300)); content.UpdateLayout();
             window.SetSelection(new PixelRect(20, 20, 200, 150)); content.UpdateLayout();
-            var buttons = Descendants(content).OfType<Button>().ToArray();
-            var shape = buttons.Single(button => (AutomationProperties.GetName(button) ?? "").StartsWith("形状标注"));
+            var actionsBar = Descendants(content).OfType<FloatingToolbar>().Single(bar => bar.Name == "CaptureActions");
+            var buttons = Descendants(actionsBar).OfType<Button>().ToArray();
+            var shape = buttons.Single(button => (AutomationProperties.GetName(button) ?? "").StartsWith("形状工具"));
             Assert.IsType<Action>(shape.Tag);
-            Assert.Contains(buttons, button => AutomationProperties.GetName(button) == "序号标注");
-            var number = buttons.Single(button => AutomationProperties.GetName(button) == "序号标注");
+            var number = buttons.Single(button => AutomationProperties.GetName(button) == "序号");
             number.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.True(window.InlineEditing); Assert.Equal(AnnotationKind.Number, window.InlineCanvas!.Kind);
         }
@@ -609,8 +622,9 @@ public class CaptureUiTests
         {
             var content = (Grid)window.Content; content.Measure(new Size(400, 300)); content.Arrange(new Rect(0, 0, 400, 300)); content.UpdateLayout();
             window.SetSelection(new PixelRect(20, 20, 200, 150)); content.UpdateLayout();
-            var shape = Descendants(content).OfType<Button>().Single(button => (AutomationProperties.GetName(button) ?? "").StartsWith("形状标注"));
-            ((Action)shape.Tag!)(); Assert.True(window.InlineEditing); Assert.Equal(AnnotationKind.Rectangle, window.InlineCanvas!.Kind);
+            var captureBar = Descendants(content).OfType<FloatingToolbar>().Single(bar => bar.Name == "CaptureActions");
+            var shape = Descendants(captureBar).OfType<Button>().Single(button => (AutomationProperties.GetName(button) ?? "").StartsWith("形状工具"));
+            ((Action)shape.Tag!)(); Assert.True(window.InlineEditing); Assert.Equal(AnnotationToolDefaults.Get("Rectangle", AnnotationKind.Rectangle), window.InlineCanvas!.Kind);
         }
         finally { window.Close(); }
         var second = new CaptureWindow(Image(400, 300), new PixelRect(0, 0, 400, 300), false);

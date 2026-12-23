@@ -21,4 +21,4 @@
 - FFmpeg 是可配置外部程序，默认查 tools/ 或 PATH，发行包不自动捆绑其本机安装。NAudio.Wasapi 用于设备和 PCM 采集，Windows SDK Contracts 用于 OCR。
 - 验证：合成双音轨、剪辑/裁剪/倍速、视频解码、GIF/WebP 签名、取消保留目标、增强录制暂停/素材、硬件探测、负时间音频前缀裁剪和 WAV 头恢复；捕获中断后已收尾片段可重导。键鼠事件、摄像头、可拖动剪辑手柄仍留在对照表。
 
-- 录屏选区 `CaptureWindow.SetRecordingMarking` 选中工具时自动显示 `InlineAnnotationBar`/`AnnotationOptionsBar` 与 `AnnotationListBar`，切回选择工具（或选区变化/切回截图）时移除；`RecordingAnnotationOverlay` 同样在 `canvas.Kind.HasValue` 时自动打开工具栏与列表 Popup，Popup 窗口按 `RecordingExcludeToolbar` 设置 `SetWindowDisplayAffinity`，避免被录进视频；无工具时保持点击穿透。
+- 录屏选区与截图共用 `AnnotationPanel` + `AnnotationToolStrip`：主工具栏左侧业务区、右侧完整标记工具区；选中工具后在同一面板下方展开 `AnnotationOptionsBar`（含撤销/重做），切回选择工具时收起。录屏选区标记列表仍为 `AnnotationListBar`，置于选区外侧。`RecordingBar` 承载同一 `AnnotationPanel`，其尺寸/位置随样式栏展开收起重新计算，整体保持在录制区域外侧；`RecordingAnnotationOverlay` 只保留透明画布与外侧标记列表 Popup，工具栏与列表按 `RecordingExcludeToolbar` 设置 `SetWindowDisplayAffinity` 排除出录制；无工具时画布保持点击穿透。

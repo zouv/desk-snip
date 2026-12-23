@@ -38,11 +38,14 @@ internal sealed class AnnotationOptionsBar : FloatingToolbar
     private ComboBox? radius;
     private ComboBox? shapeWidth;
     private ComboBox? shapeHeight;
+    private Button? undo;
+    private Button? redo;
+    private readonly bool includeHistory;
     private bool synchronizing;
 
-    internal AnnotationOptionsBar(AnnotationCanvas canvas, AppSettings settings)
+    internal AnnotationOptionsBar(AnnotationCanvas canvas, AppSettings settings, bool includeHistory = false)
     {
-        this.canvas = canvas; this.settings = settings;
+        this.canvas = canvas; this.settings = settings; this.includeHistory = includeHistory;
         Name = "AnnotationOptions";
         Padding = new Thickness(4);
         canvas.ToolChanged += Rebuild;
@@ -55,7 +58,7 @@ internal sealed class AnnotationOptionsBar : FloatingToolbar
         fill = null; textBackground = null; bold = null; italic = null;
         dashButton = null; widthButton = null; arrowButton = null; effectButton = null; opacityButton = null;
         fonts = null; sizes = null; radius = null;
-        shapeWidth = null; shapeHeight = null;
+        shapeWidth = null; shapeHeight = null; undo = null; redo = null;
         Items.Children.Clear();
         shapeButtons.Clear(); swatches.Clear(); dashItems.Clear(); widthItems.Clear(); arrowItems.Clear(); effectItems.Clear(); opacityItems.Clear();
         var kind = canvas.Kind;
@@ -114,6 +117,13 @@ internal sealed class AnnotationOptionsBar : FloatingToolbar
             AddWidth();
             if (value == AnnotationKind.Magnifier) AddEffect();
             AddColors();
+        }
+        if (includeHistory)
+        {
+            Items.Children.Add(FloatingTools.Divider());
+            undo = FloatingTools.Button(ToolGlyph.Undo, L.Get("撤销"), () => { canvas.CommitPendingText(); canvas.Document.Undo(); canvas.Refresh(); FocusCanvas(); }, "Ctrl+Z");
+            redo = FloatingTools.Button(ToolGlyph.Redo, L.Get("重做"), () => { canvas.CommitPendingText(); canvas.Document.Redo(); canvas.Refresh(); FocusCanvas(); }, "Ctrl+Y");
+            Items.Children.Add(undo); Items.Children.Add(redo);
         }
         RefreshState();
     }
@@ -417,6 +427,8 @@ internal sealed class AnnotationOptionsBar : FloatingToolbar
             foreach (var pair in arrowItems) pair.Item.IsChecked = canvas.Appearance.Arrow == pair.Value;
             foreach (var pair in effectItems) pair.Item.IsChecked = Math.Abs(canvas.Appearance.Effect - pair.Value) < .001;
             foreach (var pair in opacityItems) pair.Item.IsChecked = Math.Abs(canvas.Appearance.Opacity - pair.Value) < .001;
+            if (undo != null) undo.IsEnabled = canvas.Document.CanUndo;
+            if (redo != null) redo.IsEnabled = canvas.Document.CanRedo;
             if (fonts != null && !fonts.IsKeyboardFocusWithin) fonts.Text = canvas.FontFamily;
             if (sizes != null && !sizes.IsKeyboardFocusWithin) sizes.Text = canvas.FontSize.ToString(CultureInfo.InvariantCulture);
             if (radius != null && !radius.IsKeyboardFocusWithin) radius.Text = Math.Round(canvas.Appearance.CornerRadius).ToString(CultureInfo.InvariantCulture);

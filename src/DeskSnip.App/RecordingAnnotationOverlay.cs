@@ -19,9 +19,7 @@ internal sealed class RecordingAnnotationOverlay : Window
     private readonly PixelRect region;
     private readonly AnnotationCanvas canvas;
     private readonly AppSettings settings;
-    private InlineAnnotationBar? inlineBar;
     private AnnotationListBar? listBar;
-    private Popup? barPopup;
     private Popup? listPopup;
     internal RecordingAnnotationOverlay(PixelRect region, IEnumerable<Annotation>? annotations = null, AppSettings? settings = null)
     {
@@ -47,8 +45,8 @@ internal sealed class RecordingAnnotationOverlay : Window
     }
     internal AnnotationCanvas Canvas => canvas;
     internal IReadOnlyList<Annotation> Annotations => canvas.Document.Items;
-    /// <summary>标记工具选中时自动显示对应标注工具栏与侧边列表，不提供单独显隐开关。</summary>
-    internal bool ToolsVisible => barPopup != null && barPopup.IsOpen;
+    /// <summary>标记工具选中且已有标记时自动显示侧边标记列表；标注工具栏由录制控制条承载。</summary>
+    internal bool ListVisible => listPopup != null && listPopup.IsOpen;
     internal void SetTool(AnnotationKind? kind)
     {
         canvas.SetTool(kind); canvas.IsHitTestVisible = kind.HasValue;
@@ -68,29 +66,17 @@ internal sealed class RecordingAnnotationOverlay : Window
     internal void CloseForExit() => Close();
     private void BuildTools()
     {
-        inlineBar = new InlineAnnotationBar(canvas, settings, withFinish: false, showShortcuts: settings.ScreenshotShowShortcuts);
         listBar = new AnnotationListBar(canvas);
-        barPopup = CreatePopup(inlineBar, (popupSize, targetSize) => new[]
-        {
-            new CustomPopupPlacement(new Point(8, targetSize.Height - popupSize.Height - 8), PopupPrimaryAxis.Vertical),
-            new CustomPopupPlacement(new Point(8, 8), PopupPrimaryAxis.Vertical)
-        });
-        listPopup = CreatePopup(listBar, (popupSize, targetSize) => new[]
+        listPopup = new Popup { PlacementTarget = this, Placement = PlacementMode.Custom, StaysOpen = true, AllowsTransparency = true, PopupAnimation = PopupAnimation.None, Child = listBar };
+        listPopup.CustomPopupPlacementCallback = (popupSize, targetSize, _) => new[]
         {
             new CustomPopupPlacement(new Point(-popupSize.Width - 8, 8), PopupPrimaryAxis.Vertical),
-            new CustomPopupPlacement(new Point(targetSize.Width + 8, 8), PopupPrimaryAxis.Vertical),
-            new CustomPopupPlacement(new Point(8, 8), PopupPrimaryAxis.Horizontal)
-        });
+            new CustomPopupPlacement(new Point(targetSize.Width + 8, 8), PopupPrimaryAxis.Vertical)
+        };
+        listPopup.Opened += (_, _) => ExcludeFromCapture(listBar);
+        listBar.Loaded += (_, _) => ExcludeFromCapture(listBar);
         canvas.ToolChanged += UpdateTools;
         canvas.Changed += UpdateTools;
-    }
-    private Popup CreatePopup(FrameworkElement child, Func<Size, Size, CustomPopupPlacement[]> placements)
-    {
-        var popup = new Popup { PlacementTarget = this, Placement = PlacementMode.Custom, StaysOpen = true, AllowsTransparency = true, PopupAnimation = PopupAnimation.None, Child = child };
-        popup.CustomPopupPlacementCallback = (popupSize, targetSize, _) => placements(popupSize, targetSize);
-        popup.Opened += (_, _) => ExcludeFromCapture(child);
-        child.Loaded += (_, _) => ExcludeFromCapture(child);
-        return popup;
     }
     private void ExcludeFromCapture(Visual child)
     {
@@ -99,25 +85,15 @@ internal sealed class RecordingAnnotationOverlay : Window
     }
     private void UpdateTools()
     {
-        if (barPopup == null || listPopup == null) return;
-        var show = canvas.Kind.HasValue;
-        if (show)
-        {
-            barPopup.IsOpen = true;
-            listPopup.IsOpen = canvas.Document.Items.Count > 0;
-            if (PresentationSource.FromVisual(inlineBar!) is HwndSource source) Native.SetWindowDisplayAffinity(source.Handle, settings.RecordingExcludeToolbar ? 0x11u : 0u);
-            if (PresentationSource.FromVisual(listBar!) is HwndSource listSource) Native.SetWindowDisplayAffinity(listSource.Handle, settings.RecordingExcludeToolbar ? 0x11u : 0u);
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (barPopup.IsOpen) ExcludeFromCapture(inlineBar!);
-                if (listPopup.IsOpen) ExcludeFromCapture(listBar!);
-            }), DispatcherPriority.Loaded);
-        }
-        else { barPopup.IsOpen = false; listPopup.IsOpen = false; }
+        if (listPopup == null) return;
+        var show = canvas.Kind.HasValue && canvas.Document.Items.Count > 0;
+        listPopup.IsOpen = show;
+        if (!show) return;
+        if (PresentationSource.FromVisual(listBar!) is HwndSource listSource) Native.SetWindowDisplayAffinity(listSource.Handle, settings.RecordingExcludeToolbar ? 0x11u : 0u);
+        Dispatcher.BeginInvoke(new Action(() => { if (listPopup.IsOpen) ExcludeFromCapture(listBar!); }), DispatcherPriority.Loaded);
     }
     private void CloseTools()
     {
-        if (barPopup != null) barPopup.IsOpen = false;
         if (listPopup != null) listPopup.IsOpen = false;
     }
     private void UpdateCanvasScale()

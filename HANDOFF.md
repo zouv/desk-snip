@@ -2,14 +2,14 @@
 
 ## 状态快照
 
-- 最近更新：2026-12-23。当前版本 0.7.0；已整理托盘菜单和主界面按钮；本轮完成截图拖拽放大镜、标注样式即时生效/文字弹层对齐与录屏标记工具自动显示标注工具栏和标记列表（仅工具栏 Popup 排除出录制画面）；无进行中任务。
+- 最近更新：2026-12-23。当前版本 0.7.1；已完成托盘/主界面整理、标注/录屏工具栏统一面板重构与拖拽/关闭按钮右置；本轮优化截图进入延迟（移除固定 180/150/120ms 等待、后台并行抓屏与目标枚举、懒合成光标帧、延后提示音）；无进行中任务。
 - 发布约定：GitHub Release 上传正式 zip、per-user setup.exe 与 `SHA256SUMS.txt`；`dist/dev` 的 debug zip 仅本地排障，不上传。2026-12-12 修正包内文档白名单：不再带开发文档。
 - 远程 origin 已关联 https://github.com/zouv/desk-snip，本地 main 按用户要求推送并跟踪该远端。
-- 最后验证：2026-12-23 `sh manager.sh verify` 通过：完整 392 项测试、严格编译 0 警告、check-docs 全部通过；本轮新增录制叠加层仅标记工具选中时显示工具栏回归。
-- 0.7.0 最新包：dist/release/DeskSnip_0.7.0_win-x64-unpack.zip、DeskSnip_0.7.0_win-x64-setup.exe 与 SHA256SUMS.txt；Debug 包在 dist/dev/DeskSnip_0.7.0_win-x64-unpack-debug.zip；Release：https://github.com/zouv/desk-snip/releases/tag/v0.7.0。
+- 最后验证：2026-12-23 `sh manager.sh verify` 通过：完整 394 项测试、严格编译 0 警告、check-docs 全部通过；本轮新增懒加载光标帧回归。
+- 0.7.1 最新包：dist/release/DeskSnip_0.7.1_win-x64-unpack.zip、DeskSnip_0.7.1_win-x64-setup.exe 与 SHA256SUMS.txt；Debug 包在 dist/dev/DeskSnip_0.7.1_win-x64-unpack-debug.zip；Release：https://github.com/zouv/desk-snip/releases/tag/v0.7.1。
 - 用户已确认中英文切换；旧版任务栏图标正常。毛玻璃版图标的程序/窗口/托盘/任务栏效果待实机查看。0.3.0 发布轮完成版本与发布文档更新，并实机验证钉图交互；截图选区验收仍待人工操作。
 - PixPin 实机对照仍未完成。此前桌面操作被物理 Escape 中止，未更改 PixPin 配置；继续时重新选择窗口。上次独立测试窗口信息见 .runtime/blue-visual-run.json。
-- 本轮验证记录：.runtime/release-0.7.0-verify.log、release-0.7.0-package.log；较早轮次见 release-0.4.x / 0.5.x 同名日志。日志与测试截图均不入库。
+- 本轮验证记录：.runtime/release-0.7.1-verify.log、release-0.7.1-package.log；较早轮次见 release-0.4.x / 0.5.x 同名日志。日志与测试截图均不入库。
 
 ## 后续 · PixPin 实机对照待继续
 

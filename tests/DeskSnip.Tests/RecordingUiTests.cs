@@ -75,7 +75,8 @@ public class RecordingUiTests
             var handle = new WindowInteropHelper(bar).Handle; Assert.True(Native.GetWindowRect(handle, out var rectangle)); var dpi = VisualTreeHelper.GetDpi(bar); Assert.InRange(rectangle.Right - rectangle.Left, (int)Math.Floor(bar.Width * dpi.DpiScaleX) - 1, (int)Math.Ceiling(bar.Width * dpi.DpiScaleX) + 1);
             var frame = (RecordingRegionWindow)typeof(RecordingBar).GetField("regionWindow", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(bar)!; var frameHandle = new WindowInteropHelper(frame).Handle; Assert.True(Native.GetWindowRect(frameHandle, out var frameRectangle)); Assert.Equal(session.Region.X - 2, frameRectangle.Left); Assert.Equal(session.Region.Y - 2, frameRectangle.Top); Assert.Equal(session.Region.Width + 4, frameRectangle.Right - frameRectangle.Left);
             Assert.NotEqual(0, Native.GetWindowLongPtr(frameHandle, Native.GwlExStyle).ToInt64() & Native.WsExTransparent); Assert.NotEqual(0, Native.GetWindowLongPtr(frameHandle, Native.GwlExStyle).ToInt64() & Native.WsExNoActivate);
-            var root = (FloatingToolbar)bar.Content; var size = new Size(bar.Width, bar.Height); root.Measure(size); root.Arrange(new Rect(new Point(), size)); root.UpdateLayout();
+            var panel = Assert.IsType<AnnotationPanel>(bar.Content); var size = new Size(bar.Width, bar.Height); panel.Measure(size); panel.Arrange(new Rect(new Point(), size)); panel.UpdateLayout();
+            var root = panel.Main;
             Assert.InRange(root.ActualHeight, 40, 60); Assert.True(root.ActualWidth < 520); Assert.Equal(WindowStyle.None, bar.WindowStyle);
             var buttons = Descendants(root).OfType<Button>().ToArray(); Assert.All(buttons, button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
             Assert.Contains(Descendants(root).OfType<TextBlock>(), text => text.Text == "15 FPS");
@@ -87,7 +88,7 @@ public class RecordingUiTests
             var fpsText = Descendants(root).OfType<TextBlock>().Single(text => text.Text == session.FramesPerSecond + " FPS");
             Assert.Equal(FloatingTools.RecordFpsFontSize, fpsText.FontSize); Assert.Same(FloatingTools.MutedInk, fpsText.Foreground);
             var formatButton = buttons.Single(button => AutomationProperties.GetName(button) == "查看录制参数");
-            Assert.Equal(68, formatButton.Width); Assert.Equal(28, formatButton.Height);
+            Assert.True(double.IsNaN(formatButton.Width)); Assert.Equal(28, formatButton.Height);
             var pause = buttons.Single(button => AutomationProperties.GetName(button) == "暂停录制"); pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Assert.Equal(RecordingState.Paused, session.State); Assert.Equal("继续录制", AutomationProperties.GetName(pause)); Assert.Equal(ToolGlyph.Play, ((ToolIcon)pause.Content).Glyph);
             var paused = session.Elapsed; await Task.Delay(100); Assert.Equal(paused, session.Elapsed); Preview(root, "recording-paused");
             pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Assert.Equal(RecordingState.Recording, session.State); Preview(root, "recording-controls");
@@ -100,27 +101,48 @@ public class RecordingUiTests
     [Fact] public void RecordingOverlayStartsInSelectMode() => ImagingTests.Sta(() =>
     {
         var overlay = new RecordingAnnotationOverlay(new PixelRect(0, 0, 120, 80));
-        try { Assert.Null(overlay.Canvas.Kind); Assert.False(overlay.Canvas.IsHitTestVisible); Assert.False(overlay.ToolsVisible); }
+        try { Assert.Null(overlay.Canvas.Kind); Assert.False(overlay.Canvas.IsHitTestVisible); Assert.False(overlay.ListVisible); }
         finally { overlay.Close(); }
     });
-    [Fact] public void RecordingOverlayShowsToolsOnlyWhileMarkingToolSelected() => ImagingTests.Sta(() =>
+    [Fact] public void RecordingOverlayShowsAnnotationListOnlyWithMarkingToolAndItems() => ImagingTests.Sta(() =>
     {
         var overlay = new RecordingAnnotationOverlay(new PixelRect(0, 0, 120, 80), null, new AppSettings());
         try
         {
             overlay.SetTool(AnnotationKind.Rectangle);
-            Assert.True(overlay.ToolsVisible); Assert.True(overlay.Canvas.IsHitTestVisible);
+            Assert.True(overlay.Canvas.IsHitTestVisible); Assert.False(overlay.ListVisible);
+            overlay.Canvas.Document.Add(new Annotation(AnnotationKind.Rectangle, new[] { new PixelPoint(5, 5), new PixelPoint(30, 30) }, 0xffff0000, 3));
+            overlay.Canvas.Refresh();
+            Assert.True(overlay.ListVisible);
             overlay.SetTool(null);
-            Assert.False(overlay.ToolsVisible); Assert.False(overlay.Canvas.IsHitTestVisible);
+            Assert.False(overlay.ListVisible); Assert.False(overlay.Canvas.IsHitTestVisible);
         }
         finally { overlay.Close(); }
+    });
+    [Fact] public void RecordingControlsAttachStyleRowToSamePanelOutsideRegion() => ImagingTests.Sta(() =>
+    {
+        var session = new RecordingSession(Path.Combine(Path.GetTempPath(), "desksnip-panel.gif"), new PixelRect(40, 30, 320, 200), "GIF", 16, false);
+        var overlay = new RecordingAnnotationOverlay(new PixelRect(40, 30, 320, 200), null, new AppSettings());
+        var bar = new RecordingBar(session, () => { }, () => { }, () => { }, new AppSettings(), overlay);
+        try
+        {
+            var panel = Assert.IsType<AnnotationPanel>(bar.Content);
+            Assert.NotNull(panel.Options); Assert.Equal(Visibility.Collapsed, panel.Options!.Visibility);
+            Assert.Empty(Descendants(overlay.Content as DependencyObject ?? overlay).OfType<InlineAnnotationBar>());
+            overlay.SetTool(AnnotationKind.Rectangle);
+            Assert.Equal(Visibility.Visible, panel.Options.Visibility);
+            Assert.Single(Descendants(panel).OfType<AnnotationOptionsBar>());
+            overlay.SetTool(null);
+            Assert.Equal(Visibility.Collapsed, panel.Options.Visibility);
+        }
+        finally { bar.Finishing = true; bar.Close(); overlay.Close(); }
     });
     [Fact] public void RecordingSceneUsesRealFrameAndToolbarViews() => ImagingTests.Sta(() =>
     {
         var region = new PixelRect(36, 46, 1120, 590); var session = new RecordingSession(Path.Combine(Path.GetTempPath(), "desksnip-ui-preview.gif"), region, "GIF", 16, false);
         var bar = new RecordingBar(session, () => { }, () => { }, () => { }); var frame = new RecordingRegionWindow(region);
         var surface = new Canvas { Background = new SolidColorBrush(Color.FromRgb(36, 40, 54)) }; var frameView = (Border)frame.Content; frame.Content = null; frameView.Width = region.Width; frameView.Height = region.Height; Canvas.SetLeft(frameView, region.X); Canvas.SetTop(frameView, region.Y); surface.Children.Add(frameView);
-        var toolbar = (FloatingToolbar)bar.Content; bar.Content = null; Canvas.SetLeft(toolbar, region.Right - bar.Width); Canvas.SetTop(toolbar, region.Bottom + 7); surface.Children.Add(toolbar);
+        var panel = (AnnotationPanel)bar.Content; bar.Content = null; panel.Margin = new Thickness(0); Canvas.SetLeft(panel, region.Right - bar.Width); Canvas.SetTop(panel, region.Bottom + 7); surface.Children.Add(panel);
         surface.Measure(new Size(1220, 720)); surface.Arrange(new Rect(0, 0, 1220, 720)); surface.UpdateLayout(); Preview(surface, "recording-scene"); bar.Finishing = true; bar.Close(); frame.Close();
     });
     [Fact] public void RecordingSetupKeepsCommonChoicesAndStartVisibleWithAdvancedOptionsFolded() => ImagingTests.Sta(() =>

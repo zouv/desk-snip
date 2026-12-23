@@ -1687,6 +1687,10 @@ Select, annotate, then copy or pin it to your desktop.</translation>
     <translation>Copy capture</translation>
   </text>
   <text>
+    <source>复制截图并退出</source>
+    <translation>Copy capture and exit</translation>
+  </text>
+  <text>
     <source>复制截图后自动粘贴到输入焦点</source>
     <translation>Paste copied captures into the focused field</translation>
   </text>

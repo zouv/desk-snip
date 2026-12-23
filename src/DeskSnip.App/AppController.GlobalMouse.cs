@@ -34,10 +34,10 @@ internal sealed partial class AppController
     }
     private async void FinishGlobalGesture(string action, PixelRect region)
     {
-        if (!gestureBusy) return; gestureOverlay?.Close(); gestureOverlay = null;
+        if (!gestureBusy) return; var overlayWasOpen = gestureOverlay != null; gestureOverlay?.Close(); gestureOverlay = null;
         try
         {
-            await Task.Delay(120); if (Exiting) return; region = region.Intersect(ScreenCapture.DesktopBounds); if (region.IsEmpty) return;
+            await WaitForCaptureVisibility(overlayWasOpen); if (Exiting) return; region = region.Intersect(ScreenCapture.DesktopBounds); if (region.IsEmpty) return;
             Profiles.Remember(region, Store.Settings.ScreenshotAreaHistoryLimit);
             if (action == "LongScreenshot") { CancelGlobalGesture(); LongScreenshot(region); return; }
             if (action == "Gif") { CancelGlobalGesture(); RecordRegion(region, "GIF"); return; }

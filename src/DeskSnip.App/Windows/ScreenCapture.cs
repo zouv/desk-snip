@@ -54,6 +54,21 @@ public sealed class FrameGrabber : IFrameSource
         DrawCursor(); Marshal.Copy(bits, destination, 0, destination.Length);
         for (var i = 3; i < destination.Length; i += 4) destination[i] = 255;
     }
+    internal CursorSnapshot? CaptureCursor()
+    {
+        var info = new Native.CursorInfo { Size = Marshal.SizeOf<Native.CursorInfo>() };
+        if (!Native.GetCursorInfo(ref info) || info.Flags != 1 || !Native.GetIconInfo(info.Cursor, out var icon)) return null;
+        try
+        {
+            var copy = Native.CopyIcon(info.Cursor);
+            return copy == IntPtr.Zero ? null : new CursorSnapshot(info.Position.X, info.Position.Y, icon.HotspotX, icon.HotspotY, copy);
+        }
+        finally
+        {
+            if (icon.Mask != IntPtr.Zero) Native.DeleteObject(icon.Mask);
+            if (icon.Color != IntPtr.Zero) Native.DeleteObject(icon.Color);
+        }
+    }
     private void DrawCursor()
     {
         var info = new Native.CursorInfo { Size = Marshal.SizeOf<Native.CursorInfo>() };
@@ -72,6 +87,44 @@ public sealed class FrameGrabber : IFrameSource
         if (memory != IntPtr.Zero) Native.DeleteDC(memory);
         if (screen != IntPtr.Zero) Native.ReleaseDC(IntPtr.Zero, screen);
         previous = bitmap = memory = screen = bits = IntPtr.Zero;
+    }
+}
+
+internal sealed class CursorSnapshot : IDisposable
+{
+    internal int X { get; }
+    internal int Y { get; }
+    internal int HotspotX { get; }
+    internal int HotspotY { get; }
+    internal IntPtr Icon { get; private set; }
+    internal CursorSnapshot(int x, int y, int hotspotX, int hotspotY, IntPtr icon)
+    { X = x; Y = y; HotspotX = hotspotX; HotspotY = hotspotY; Icon = icon; }
+    public void Dispose()
+    {
+        if (Icon != IntPtr.Zero) { Native.DestroyIcon(Icon); Icon = IntPtr.Zero; }
+    }
+}
+
+/// <summary>首帧只抓取干净桌面；带光标的画面在需要时按抓取时的光标位置与图标懒合成。</summary>
+internal sealed class CaptureScene : IDisposable
+{
+    private readonly PixelRect region;
+    private CursorSnapshot? cursor;
+    private BitmapSource? withCursor;
+    internal BitmapSource Image { get; }
+    internal CaptureScene(PixelRect region, BitmapSource image, CursorSnapshot? cursor)
+    { this.region = region; Image = image; this.cursor = cursor; }
+    internal BitmapSource WithCursor()
+    {
+        if (withCursor != null) return withCursor;
+        if (cursor == null) return Image;
+        withCursor = ScreenCapture.CompositeCursor(Image, region, cursor);
+        cursor.Dispose(); cursor = null;
+        return withCursor;
+    }
+    public void Dispose()
+    {
+        cursor?.Dispose(); cursor = null;
     }
 }
 
@@ -98,6 +151,39 @@ internal static class ScreenCapture
             grabber.Copy(buffer, cursor);
             var image = BitmapSource.Create(region.Width, region.Height, 96, 96, PixelFormats.Bgra32, null, buffer, region.Width * 4);
             image.Freeze(); return image;
+        }
+    }
+    internal static CaptureScene CaptureScene(PixelRect region)
+    {
+        using (var grabber = new FrameGrabber(region))
+        {
+            var buffer = new byte[checked(region.Width * region.Height * 4)]; grabber.Copy(buffer, false);
+            var clean = BitmapSource.Create(region.Width, region.Height, 96, 96, PixelFormats.Bgra32, null, buffer, region.Width * 4); clean.Freeze();
+            return new CaptureScene(region, clean, grabber.CaptureCursor());
+        }
+    }
+    internal static BitmapSource CompositeCursor(BitmapSource image, PixelRect region, CursorSnapshot cursor)
+    {
+        var width = image.PixelWidth; var height = image.PixelHeight; var stride = width * 4;
+        var buffer = new byte[checked(stride * height)]; image.CopyPixels(buffer, stride, 0);
+        var screen = Native.GetDC(IntPtr.Zero); var memory = Native.CreateCompatibleDC(screen); IntPtr bitmap = IntPtr.Zero, previous = IntPtr.Zero, bits = IntPtr.Zero;
+        try
+        {
+            var info = new Native.BitmapInfo { Size = 40, Width = width, Height = -height, Planes = 1, BitCount = 32 };
+            bitmap = Native.CreateDIBSection(screen, ref info, 0, out bits, IntPtr.Zero, 0);
+            if (bitmap == IntPtr.Zero || bits == IntPtr.Zero) return image;
+            previous = Native.SelectObject(memory, bitmap);
+            Marshal.Copy(buffer, 0, bits, buffer.Length);
+            Native.DrawIconEx(memory, cursor.X - region.X - cursor.HotspotX, cursor.Y - region.Y - cursor.HotspotY, cursor.Icon, 0, 0, 0, IntPtr.Zero, 3);
+            Marshal.Copy(bits, buffer, 0, buffer.Length);
+            var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, buffer, stride); result.Freeze(); return result;
+        }
+        finally
+        {
+            if (previous != IntPtr.Zero) Native.SelectObject(memory, previous);
+            if (bitmap != IntPtr.Zero) Native.DeleteObject(bitmap);
+            if (memory != IntPtr.Zero) Native.DeleteDC(memory);
+            if (screen != IntPtr.Zero) Native.ReleaseDC(IntPtr.Zero, screen);
         }
     }
     internal static (BitmapSource Image, BitmapSource WithCursor) CapturePair(PixelRect region)

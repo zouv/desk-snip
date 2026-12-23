@@ -115,6 +115,13 @@ internal sealed partial class AppController : IDisposable
         }
     }
     private static void PlaySound(bool enabled) { if (enabled) System.Media.SystemSounds.Asterisk.Play(); }
+    /// <summary>仅当确实隐藏了窗口时等待一帧渲染提交；常驻托盘无窗口隐藏则零等待。</summary>
+    private async Task WaitForCaptureVisibility(bool anyHidden)
+    {
+        if (!anyHidden) return;
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Render);
+        Native.DwmFlush();
+    }
     internal void PinFile(string path)
     {
         if (Exiting) return;
@@ -170,18 +177,24 @@ internal sealed partial class AppController : IDisposable
     {
         selecting = true;
         var wasVisible = Window.IsVisible; var visibleEditors = editors.Where(e => e.IsVisible).ToArray();
-        Window.Hide(); foreach (var editor in visibleEditors) editor.Hide();
+        if (wasVisible) Window.Hide(); foreach (var editor in visibleEditors) editor.Hide();
+        CaptureScene? scene = null;
         try
         {
-            await Task.Delay(180); if (Exiting) return (null, default, CaptureAction.Edit, null, null);
-            var bounds = ScreenCapture.DesktopBounds; var frames = ScreenCapture.CapturePair(bounds);
-            var targets = Store.Settings.ScreenshotUiDetection == "None" ? Array.Empty<CaptureTarget>() : CaptureTargetReader.Snapshot(bounds);
+            await WaitForCaptureVisibility(wasVisible || visibleEditors.Length > 0); if (Exiting) return (null, default, CaptureAction.Edit, null, null);
+            var bounds = ScreenCapture.DesktopBounds;
+            var detectTargets = Store.Settings.ScreenshotUiDetection != "None";
+            var targetsTask = detectTargets ? Task.Run(() => CaptureTargetReader.Snapshot(bounds)) : Task.FromResult<IReadOnlyList<CaptureTarget>>(Array.Empty<CaptureTarget>());
+            var sceneTask = Task.Run(() => ScreenCapture.CaptureScene(bounds));
+            scene = await sceneTask;
+            var targets = await targetsTask; if (Exiting) return (null, default, CaptureAction.Edit, null, null);
             var preferences = Store.Settings.Clone(); if (cursorIncluded) preferences.ScreenshotCursorVisible = true;
             var recent = preferences.ScreenshotAreaHistoryLimit == 0 ? Array.Empty<PixelRect>() : Profiles.Snapshot.Recent.Take(preferences.ScreenshotAreaHistoryLimit).Select(r => r.Bounds).ToArray();
-            selectionWindow = new CaptureWindow(frames.Image, bounds, recording, targets, recent, initial, initialShape, preferences, frames.WithCursor);
+            var currentScene = scene;
+            selectionWindow = new CaptureWindow(currentScene.Image, bounds, recording, targets, recent, initial, initialShape, preferences, desktopWithCursorLoader: () => currentScene.WithCursor());
             selectionWindow.RecordTransitionRequested = BeginRecordingFromSelection;
             selectionWindow.LongScreenshotTransitionRequested = BeginLongScreenshotFromSelection;
-            if (!recording) PlaySound(preferences.SoundCaptureStart);
+            if (!recording && preferences.SoundCaptureStart) selectionWindow.Loaded += (_, _) => PlaySound(true);
             var accepted = selectionWindow.ShowDialog() == true;
             if (longScreenshotStartedFromSelection)
             {
@@ -212,6 +225,7 @@ internal sealed partial class AppController : IDisposable
         }
         finally
         {
+            scene?.Dispose();
             var keepHidden = selectionWindow != null && selectionWindow.ActionResult == CaptureAction.Record;
             selectionWindow = null; selecting = false;
             if (!Exiting && !keepHidden) { if (wasVisible) Window.Show(); foreach (var editor in visibleEditors) if (editors.Contains(editor)) editor.Show(); }

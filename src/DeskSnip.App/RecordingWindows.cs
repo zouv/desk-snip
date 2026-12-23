@@ -125,7 +125,8 @@ internal sealed class RecordingBar : ProductWindow
     private readonly Button? restartButton;
     private readonly Button? discardButton;
     private readonly Button dragButton;
-    private readonly Size toolbarSize;
+    private Size toolbarSize;
+    private readonly AnnotationPanel panel;
     private RecordingRegionWindow? regionWindow;
     private bool stopRequested;
     private readonly string pauseHotkey;
@@ -136,51 +137,40 @@ internal sealed class RecordingBar : ProductWindow
         this.session = session; this.stop = stop;
         pauseHotkey = settings?.ScreenshotShowShortcuts == false ? "" : settings?.RecordHotkey ?? "Ctrl+Alt+R";
         Title = L.Get("DeskSnip · 录制中"); WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; Topmost = true; ShowInTaskbar = false; ShowActivated = false;
-        var root = new FloatingToolbar { Name = "RecordingControls", Margin = new Thickness(ShadowMargin) }; Content = root;
+        var root = new FloatingToolbar { Name = "RecordingControls" };
         stopButton = FloatingTools.Button(ToolGlyph.Stop, L.Get("停止录制"), RequestStop); stopButton.Foreground = FloatingTools.Red; root.Items.Children.Add(stopButton);
         label = FloatingTools.RecordTime(); label.ToolTip = L.Get("录制时长"); root.Items.Children.Add(label);
         var fps = FloatingTools.RecordFps(session.FramesPerSecond + " FPS"); root.Items.Children.Add(fps);
         var details = FloatingTools.Menu(); details.Items.Add(new MenuItem { Header = L.Join(session.Format,L.Get(" · 区域录制")), IsEnabled = false }); details.Items.Add(new MenuItem { Header = $"{session.Region.Width} × {session.Region.Height} px", IsEnabled = false }); details.Items.Add(new MenuItem { Header = session.CursorIncluded ? L.Get("包含鼠标指针") : L.Get("不包含鼠标指针"), IsEnabled = false });
-        var format = FloatingTools.TextMenuButton(session.Format, L.Get("查看录制参数"), details, out _, 68); root.Items.Children.Add(format);
+        var format = FloatingTools.TextMenuButton(session.Format, L.Get("查看录制参数"), details, out _); root.Items.Children.Add(format);
         root.Items.Children.Add(FloatingTools.Divider());
         pause = FloatingTools.Button(ToolGlyph.Pause, L.Get("暂停录制"), TogglePause, pauseHotkey); root.Items.Children.Add(pause);
         var sound = FloatingTools.Menu(); sound.Items.Add(new MenuItem { Header = L.Get("声音在开始录制时固定"), IsEnabled = false }); sound.Items.Add(new MenuItem { Header = session.SystemAudioEnabled ? L.Get("系统声音：已开启") : L.Get("系统声音：未开启"), IsEnabled = false }); sound.Items.Add(new MenuItem { Header = session.MicrophoneEnabled ? L.Get("麦克风：已开启") : L.Get("麦克风：未开启"), IsEnabled = false });
         root.Items.Children.Add(FloatingTools.MenuButton(session.SystemAudioEnabled || session.MicrophoneEnabled ? ToolGlyph.Sound : ToolGlyph.Muted, L.Get("查看声音状态"), sound));
-        if (overlay != null)
-        {
-            var activeOverlay = overlay; var markingButtons = new List<(Button Button, AnnotationKind?[] Kinds)>();
-            void UpdateMarking() { foreach (var pair in markingButtons) FloatingTools.SetSelected(pair.Button, pair.Kinds.Contains(activeOverlay.Canvas.Kind)); }
-            void SelectMarking(AnnotationKind? kind) { activeOverlay.SetTool(kind); UpdateMarking(); }
-            void AddMarkingGroup(ToolGlyph glyph, string name, params AnnotationKind[] kinds)
-            {
-                var menu = FloatingTools.Menu(); Button button = null!;
-                foreach (var kind in kinds) { var tool = kind; var item = FloatingTools.Item(EditorWindow.ToolNames[(int)tool], () => SelectMarking(tool)); item.Tag = tool; menu.Items.Add(item); }
-                menu.Opened += (_, _) => { for (var index = 0; index < kinds.Length; index++) ((MenuItem)menu.Items[index]).IsChecked = activeOverlay.Canvas.Kind == kinds[index]; };
-                button = FloatingTools.SplitMenuButton(glyph, name, () => SelectMarking(kinds[0]), menu); root.Items.Children.Add(button); markingButtons.Add((button, kinds.Select(kind => (AnnotationKind?)kind).ToArray()));
-            }
-            root.Items.Children.Add(FloatingTools.Divider());
-            AddMarkingGroup(ToolGlyph.Rectangle, L.Get("录制标注：形状"), AnnotationKind.Rectangle, AnnotationKind.Ellipse, AnnotationKind.Line);
-            AddMarkingGroup(ToolGlyph.Brush, L.Get("录制标注：画笔"), AnnotationKind.Pen, AnnotationKind.Highlight);
-            var markingArrow = FloatingTools.Button(ToolGlyph.Arrow, L.Get("录制标注：箭头"), () => SelectMarking(AnnotationKind.Arrow)); root.Items.Children.Add(markingArrow); markingButtons.Add((markingArrow, new AnnotationKind?[] { AnnotationKind.Arrow }));
-            var markingText = FloatingTools.Button(ToolGlyph.Text, L.Get("录制标注：文字"), () => SelectMarking(AnnotationKind.Text)); root.Items.Children.Add(markingText); markingButtons.Add((markingText, new AnnotationKind?[] { AnnotationKind.Text }));
-            var markingCover = FloatingTools.Button(ToolGlyph.Mosaic, L.Get("录制标注：遮挡"), () => SelectMarking(AnnotationKind.Cover)); root.Items.Children.Add(markingCover); markingButtons.Add((markingCover, new AnnotationKind?[] { AnnotationKind.Cover }));
-            var exitMarking = FloatingTools.Button(ToolGlyph.Cursor, L.Get("结束标注 / 移动控制条"), () => SelectMarking(null)); root.Items.Children.Add(exitMarking); markingButtons.Add((exitMarking, new AnnotationKind?[] { null }));
-            activeOverlay.Canvas.ToolChanged += UpdateMarking;
-            Closed += (_, _) => activeOverlay.Canvas.ToolChanged -= UpdateMarking;
-            UpdateMarking();
-        }
         root.Items.Children.Add(FloatingTools.Divider());
         if (restart != null)
         {
             restartButton = FloatingTools.Button(ToolGlyph.Restart, L.Get("重新录制"), () => restart()); restartButton.Foreground = FloatingTools.Red; root.Items.Children.Add(restartButton);
         }
+        if (overlay != null)
+        {
+            root.Items.Children.Add(FloatingTools.Divider());
+            var markingStrip = new AnnotationToolStrip(settings ?? new AppSettings(), kind => overlay.SetTool(kind));
+            markingStrip.BuildInto(root.Items); markingStrip.Attach(overlay.Canvas);
+            overlay.Canvas.ToolChanged += OnOverlayToolChanged;
+            Closed += (_, _) => overlay.Canvas.ToolChanged -= OnOverlayToolChanged;
+        }
+        root.Items.Children.Add(FloatingTools.Divider());
+        dragButton = FloatingTools.Button(ToolGlyph.Grip, L.Get("录制中不可拖动"), () => { }); dragButton.Foreground = FloatingTools.MutedInk; dragButton.IsEnabled = false; root.Items.Children.Add(dragButton);
         if (discard != null)
         {
             discardButton = FloatingTools.Button(ToolGlyph.Close, L.Get("放弃录制"), () => discard()); discardButton.Foreground = FloatingTools.Red; root.Items.Children.Add(discardButton);
         }
-        dragButton = FloatingTools.Button(ToolGlyph.Grip, L.Get("录制中不可拖动"), () => { }); dragButton.Foreground = FloatingTools.MutedInk; dragButton.IsEnabled = false; root.Items.Children.Add(dragButton);
         if (settings != null) FloatingTools.Configure(root.Items, settings.ToolbarIconSize, settings.ScreenshotShowShortcuts);
-        root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); toolbarSize = root.DesiredSize; Width = toolbarSize.Width; Height = toolbarSize.Height;
+        panel = new AnnotationPanel(root) { Margin = new Thickness(ShadowMargin) };
+        if (overlay != null) panel.AttachOptions(overlay.Canvas, settings ?? new AppSettings());
+        Content = panel;
+        RefreshPanelLayout();
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle; Native.SetWindowDisplayAffinity(handle, settings?.RecordingExcludeToolbar == false ? 0u : 0x11u);
@@ -190,6 +180,16 @@ internal sealed class RecordingBar : ProductWindow
         timer.Tick += (_, _) => Update(); timer.Start();
         Closing += (_, e) => { if (!Finishing) { e.Cancel = true; RequestStop(); } }; Closed += (_, _) => { timer.Stop(); regionWindow?.Close(); regionWindow = null; };
         Update();
+    }
+    private void OnOverlayToolChanged() => Dispatcher.BeginInvoke(new Action(RefreshPanelLayout), DispatcherPriority.Loaded);
+    private void RefreshPanelLayout()
+    {
+        panel.UpdateStyleVisibility();
+        panel.MaxWidth = 960;
+        panel.Measure(new Size(panel.MaxWidth, double.PositiveInfinity));
+        toolbarSize = panel.DesiredSize;
+        Width = Math.Max(1, toolbarSize.Width); Height = Math.Max(1, toolbarSize.Height);
+        if (IsLoaded) Position();
     }
     private void Position()
     {
