@@ -316,6 +316,57 @@ public class AnnotationEditorUiTests
         finally { AnnotationToolDefaults.Load(""); }
     });
 
+    private static T Field<T>(object value, string name) => (T)value.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(value)!;
+    private static void OpenText(AnnotationCanvas canvas, string value, PixelPoint point)
+    {
+        typeof(AnnotationCanvas).GetField("textPoint", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(canvas, point);
+        typeof(AnnotationCanvas).GetField("textKind", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(canvas, AnnotationKind.Text);
+        typeof(AnnotationCanvas).GetField("<Kind>k__BackingField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(canvas, AnnotationKind.Text);
+        typeof(AnnotationCanvas).GetMethod("OpenTextEditor", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(canvas, new object[] { value });
+    }
+
+    [Fact] public void TextEditorMatchesRenderedStyleAndUpdatesLive() => ImagingTests.Sta(() =>
+    {
+        var canvas = new AnnotationCanvas(Image());
+        OpenText(canvas, "hello", new PixelPoint(40, 50));
+        var input = Field<TextBox>(canvas, "textEditor");
+        Assert.True(canvas.IsEditingText);
+        Assert.Equal(new Thickness(0), input.Padding); Assert.Equal(new Thickness(0), input.BorderThickness);
+        Assert.Equal(160, input.MaxWidth);
+        canvas.ChangeStyle(argb: 0xff00aa00, fontSize: 24, bold: true);
+        Assert.Empty(canvas.Document.Items);
+        Assert.Equal((byte)0xaa, ((SolidColorBrush)input.Foreground).Color.G);
+        Assert.Equal(24, input.FontSize); Assert.Equal(FontWeights.Bold, input.FontWeight);
+        canvas.CommitPendingText();
+        var text = Assert.Single(canvas.Document.Items);
+        Assert.Equal("hello", text.Text); Assert.Equal(0xff00aa00u, text.Argb); Assert.Equal(24, text.FontSize); Assert.True(text.Bold);
+        Assert.Null(canvas.Selected);
+        Assert.False(canvas.IsEditingText);
+        canvas.ChangeStyle(argb: 0xff112233, thickness: 6);
+        Assert.Null(canvas.Selected);
+        var restyled = Assert.Single(canvas.Document.Items);
+        Assert.Equal(0xff112233u, restyled.Argb); Assert.Equal(6, restyled.Thickness); Assert.Equal("hello", restyled.Text);
+    });
+
+    [Fact] public void EditingExistingTextAppliesStyleWithoutDuplicating() => ImagingTests.Sta(() =>
+    {
+        var canvas = new AnnotationCanvas(Image());
+        var original = new Annotation(AnnotationKind.Text, new[] { new PixelPoint(10, 10) }, 0xffff0000, 3, "before", "Microsoft YaHei UI", 18);
+        canvas.Document.Add(original); canvas.SetTool(null);
+        Assert.True(canvas.SelectAt(new PixelPoint(14, 14)));
+        canvas.EditSelectedText(); Assert.True(canvas.IsEditingText);
+        canvas.ChangeStyle(argb: 0xff0000ff, fontSize: 28, italic: true);
+        var input = Field<TextBox>(canvas, "textEditor");
+        Assert.Equal(28, input.FontSize); Assert.Equal(FontStyles.Italic, input.FontStyle);
+        canvas.CommitPendingText();
+        var text = Assert.Single(canvas.Document.Items);
+        Assert.Equal("before", text.Text); Assert.Equal(0xff0000ffu, text.Argb); Assert.Equal(28, text.FontSize); Assert.True(text.Italic);
+        Assert.Null(canvas.Selected);
+        Assert.True(canvas.SelectAt(new PixelPoint(14, 14))); Assert.Same(text, canvas.Selected);
+        canvas.Document.Undo(); canvas.Refresh();
+        Assert.Same(original, canvas.Document.Items[0]);
+    });
+
     private static void Preview(FrameworkElement element, string? directory, string name)
     {
         if (string.IsNullOrEmpty(directory)) return;

@@ -72,10 +72,9 @@ internal sealed partial class AppController : IDisposable
         });
         icon = TrayIcon(); tray = new Forms.NotifyIcon { Icon = icon, Text = L.Get("DeskSnip · 截图 / 钉图 / 录屏"), Visible = true };
         var menu = new Forms.ContextMenuStrip();
-        Add(menu, L.Get("打开主界面"), Show); Add(menu, L.Get("截取屏幕"), Capture); Add(menu, L.Get("钉住剪贴板"), PinClipboard); Add(menu, L.Get("录制 / 暂停"), Record);
-        Add(menu, L.Get("显示录制工具栏"), () => recordingBar?.Show()); Add(menu, L.Get("停止录制"), () => { _ = FinishRecording(); });
+        Add(menu, L.Get("打开主界面"), Show); Add(menu, L.Get("截取屏幕"), Capture); Add(menu, L.Get("钉剪贴板"), PinClipboard);
         menu.Items.Add(new Forms.ToolStripSeparator());
-        Add(menu, L.Get("显示 / 隐藏全部钉图"), TogglePins); Add(menu, L.Get("解除全部穿透 / 锁定"), RecoverPins); Add(menu, L.Get("恢复最近关闭的钉图"), RestorePin); Add(menu, L.Get("设置"), Settings);
+        Add(menu, L.Get("显示 / 隐藏所有钉图"), TogglePins); Add(menu, L.Get("解除全部穿透 / 锁定"), RecoverPins); Add(menu, L.Get("恢复最近关闭的钉图"), RestorePin); Add(menu, L.Get("设置"), Settings);
         menu.Items.Add(new Forms.ToolStripSeparator()); Add(menu, L.Get("退出"), RequestExit);
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) =>
@@ -253,7 +252,12 @@ internal sealed partial class AppController : IDisposable
         try
         {
             var image = Clipboard.GetImage();
-            if (image == null) { Show(); Window.ShowNotice(L.Get("剪贴板里没有图片。可以先截图、复制图片，或使用“打开图片”。")); return; }
+            if (image == null && Clipboard.ContainsText())
+            {
+                var text = Clipboard.GetText();
+                if (!string.IsNullOrWhiteSpace(text)) { var rendered = TextImageRenderer.Render(text, Store.Settings.InterfaceFont); Remember(rendered); Pin(rendered); return; }
+            }
+            if (image == null) { Show(); Window.ShowNotice(L.Get("剪贴板里没有图片或文本。可以先截图、复制图片或文字，或使用“打开图片”。")); return; }
             var normalized = ImageFiles.Normalize(image); Remember(normalized); Pin(normalized);
         }
         catch (Exception e) { Ui.Error(Window, e, L.Get("钉住剪贴板")); }
@@ -433,7 +437,7 @@ internal sealed partial class AppController : IDisposable
             if (preferences.RecordingDelay > 0 && new CountdownWindow(preferences.RecordingDelay).ShowDialog() != true)
             { selection?.CancelRecordingTransition(); Show(); return; }
             if (Exiting) { selection?.CancelRecordingTransition(); return; }
-            recordingOverlay = new RecordingAnnotationOverlay(region, annotations); recordingOverlay.Show();
+            recordingOverlay = new RecordingAnnotationOverlay(region, annotations, Store.Settings); recordingOverlay.Show();
             var pending = !plan.Quick;
             var outputPath = plan.Quick ? QuickRecordingPath(format, region) : Store.NewPendingRecordingPath(format);
             var recording = new RecordingSession(outputPath, region, format, plan.Fps, preferences.CaptureCursor, options: options, quality: preferences.VideoQuality) { DeferFinalExport = pending && options != null };

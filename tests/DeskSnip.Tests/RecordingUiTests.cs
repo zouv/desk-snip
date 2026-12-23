@@ -100,7 +100,19 @@ public class RecordingUiTests
     [Fact] public void RecordingOverlayStartsInSelectMode() => ImagingTests.Sta(() =>
     {
         var overlay = new RecordingAnnotationOverlay(new PixelRect(0, 0, 120, 80));
-        try { Assert.Null(overlay.Canvas.Kind); Assert.False(overlay.Canvas.IsHitTestVisible); }
+        try { Assert.Null(overlay.Canvas.Kind); Assert.False(overlay.Canvas.IsHitTestVisible); Assert.False(overlay.ToolsVisible); }
+        finally { overlay.Close(); }
+    });
+    [Fact] public void RecordingOverlayShowsToolsOnlyWhileMarkingToolSelected() => ImagingTests.Sta(() =>
+    {
+        var overlay = new RecordingAnnotationOverlay(new PixelRect(0, 0, 120, 80), null, new AppSettings());
+        try
+        {
+            overlay.SetTool(AnnotationKind.Rectangle);
+            Assert.True(overlay.ToolsVisible); Assert.True(overlay.Canvas.IsHitTestVisible);
+            overlay.SetTool(null);
+            Assert.False(overlay.ToolsVisible); Assert.False(overlay.Canvas.IsHitTestVisible);
+        }
         finally { overlay.Close(); }
     });
     [Fact] public void RecordingSceneUsesRealFrameAndToolbarViews() => ImagingTests.Sta(() =>

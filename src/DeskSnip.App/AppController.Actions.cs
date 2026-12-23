@@ -21,15 +21,20 @@ internal sealed partial class AppController
     private void ApplyTrayActions()
     {
         var settings = Store.Settings; var handlers = ActionHandlers(); var menu = new Forms.ContextMenuStrip();
+        var pinSeparated = false;
         foreach (var name in DesktopActions.DefaultNames.Where(n => settings.HiddenDefaultActions == null || !settings.HiddenDefaultActions.Contains(n)))
         {
+            if (name == "Record" || name == "CopyCapture") continue;
             var configured = settings.ActionBindings.FirstOrDefault(b => b.Action == name);
             var visible = configured?.TrayMenu ?? name != "SwitchPinGroup" && name != "ToggleOtherPins" && name != "PinFile" && name != "TogglePenetration" && name != "ToggleHotkeys";
-            if (visible) Add(menu, string.IsNullOrEmpty(configured?.Title) ? DesktopActions.Label(name) : configured!.Title, handlers[name]);
+            if (!visible) continue;
+            if (name == "Pin" && !pinSeparated) { menu.Items.Add(new Forms.ToolStripSeparator()); pinSeparated = true; }
+            Add(menu, string.IsNullOrEmpty(configured?.Title) ? DesktopActions.Label(name) : configured!.Title, handlers[name]);
         }
         foreach (var binding in settings.ActionBindings.Where(b => b.TrayMenu && !DesktopActions.DefaultNames.Contains(b.Action))) Add(menu, binding.Title.Length == 0 ? DesktopActions.Label(binding.Action) : binding.Title, handlers[binding.Action]);
-        menu.Items.Add(new Forms.ToolStripSeparator()); Add(menu, L.Get("打开主界面"), Show); Add(menu, L.Get("设置"), Settings); Add(menu, L.Get("解除全部穿透 / 锁定"), RecoverPins);
-        Add(menu, L.Get("显示录制工具栏"), () => recordingBar?.Show()); Add(menu, L.Get("停止录制"), () => { _ = FinishRecording(); }); menu.Items.Add(new Forms.ToolStripSeparator()); Add(menu, L.Get("退出"), RequestExit);
+        Add(menu, L.Get("解除全部穿透 / 锁定"), RecoverPins);
+        menu.Items.Add(new Forms.ToolStripSeparator()); Add(menu, L.Get("打开主界面"), Show); Add(menu, L.Get("设置"), Settings);
+        menu.Items.Add(new Forms.ToolStripSeparator()); Add(menu, L.Get("退出"), RequestExit);
         var old = tray.ContextMenuStrip; tray.ContextMenuStrip = menu; old?.Dispose();
     }
     private void SwitchPinGroup()

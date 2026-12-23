@@ -165,6 +165,8 @@ internal sealed class RecordingBar : ProductWindow
             var markingText = FloatingTools.Button(ToolGlyph.Text, L.Get("录制标注：文字"), () => SelectMarking(AnnotationKind.Text)); root.Items.Children.Add(markingText); markingButtons.Add((markingText, new AnnotationKind?[] { AnnotationKind.Text }));
             var markingCover = FloatingTools.Button(ToolGlyph.Mosaic, L.Get("录制标注：遮挡"), () => SelectMarking(AnnotationKind.Cover)); root.Items.Children.Add(markingCover); markingButtons.Add((markingCover, new AnnotationKind?[] { AnnotationKind.Cover }));
             var exitMarking = FloatingTools.Button(ToolGlyph.Cursor, L.Get("结束标注 / 移动控制条"), () => SelectMarking(null)); root.Items.Children.Add(exitMarking); markingButtons.Add((exitMarking, new AnnotationKind?[] { null }));
+            activeOverlay.Canvas.ToolChanged += UpdateMarking;
+            Closed += (_, _) => activeOverlay.Canvas.ToolChanged -= UpdateMarking;
             UpdateMarking();
         }
         root.Items.Children.Add(FloatingTools.Divider());

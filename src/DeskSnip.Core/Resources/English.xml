@@ -1135,6 +1135,10 @@ Select, annotate, then copy or pin it to your desktop.</translation>
     <translation>There is no image on the clipboard. Capture or copy an image, or use “Open image”.</translation>
   </text>
   <text>
+    <source>剪贴板里没有图片或文本。可以先截图、复制图片或文字，或使用“打开图片”。</source>
+    <translation>There is no image or text on the clipboard. Capture or copy an image or text, or use “Open image”.</translation>
+  </text>
+  <text>
     <source>剪辑导出</source>
     <translation>Export clip</translation>
   </text>
@@ -3116,6 +3120,10 @@ Select, annotate, then copy or pin it to your desktop.</translation>
   </text>
   <text>
     <source>显示 / 隐藏全部钉图</source>
+    <translation>Show / hide all pins</translation>
+  </text>
+  <text>
+    <source>显示 / 隐藏所有钉图</source>
     <translation>Show / hide all pins</translation>
   </text>
   <text>
@@ -5126,6 +5134,10 @@ Right-click to manage · Drag to move</translation>
   </text>
   <text>
     <source>钉住剪贴板</source>
+    <translation>Pin clipboard</translation>
+  </text>
+  <text>
+    <source>钉剪贴板</source>
     <translation>Pin clipboard</translation>
   </text>
   <text>

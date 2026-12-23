@@ -44,8 +44,8 @@ internal sealed class InlineAnnotationBar : StackPanel
         AddGroup(ToolGlyph.Eraser, L.Get("橡皮擦"), "Eraser");
         AddGroup(ToolGlyph.Spotlight, L.Get("聚光与放大"), "Spotlight");
         Items.Children.Add(FloatingTools.Divider());
-        undo = FloatingTools.Button(ToolGlyph.Undo, L.Get("撤销"), () => { canvas.Document.Undo(); canvas.Refresh(); FocusCanvas(); }, "Ctrl+Z");
-        redo = FloatingTools.Button(ToolGlyph.Redo, L.Get("重做"), () => { canvas.Document.Redo(); canvas.Refresh(); FocusCanvas(); }, "Ctrl+Y");
+        undo = FloatingTools.Button(ToolGlyph.Undo, L.Get("撤销"), () => { canvas.CommitPendingText(); canvas.Document.Undo(); canvas.Refresh(); FocusCanvas(); }, "Ctrl+Z");
+        redo = FloatingTools.Button(ToolGlyph.Redo, L.Get("重做"), () => { canvas.CommitPendingText(); canvas.Document.Redo(); canvas.Refresh(); FocusCanvas(); }, "Ctrl+Y");
         Items.Children.Add(undo); Items.Children.Add(redo);
         Items.Children.Add(FloatingTools.MenuButton(ToolGlyph.Palette, L.Get("标注样式"), StyleMenu(settings)));
         if (withFinish)
@@ -183,6 +183,6 @@ internal sealed class InlineAnnotationBar : StackPanel
     }
     private void FocusCanvas()
     {
-        canvas.Dispatcher.BeginInvoke(new Action(() => { Window.GetWindow(canvas)?.Activate(); canvas.Focus(); Keyboard.Focus(canvas); }));
+        canvas.Dispatcher.BeginInvoke(new Action(() => { Window.GetWindow(canvas)?.Activate(); if (canvas.IsEditingText) canvas.FocusTextEditor(); else { canvas.Focus(); Keyboard.Focus(canvas); } }));
     }
 }

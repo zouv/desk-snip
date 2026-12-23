@@ -12,10 +12,8 @@
         <DockPanel Margin="0,0,0,24">
             <WrapPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" MaxWidth="560">
                 <Button Content="{local:Text Source='设置'}" Click="SettingsClick" Margin="3"/>
-                <Button Content="{local:Text Source='长截图'}" Click="LongClick" Margin="3"/>
                 <Button Content="{local:Text Source='截图预设'}" Click="PresetClick" Margin="3"/>
                 <Button Content="{local:Text Source='录制恢复'}" Click="RecordingRecoveryClick" Margin="3"/>
-                <Button Content="{local:Text Source='收起到托盘'}" Click="TrayClick" Margin="3"/>
             </WrapPanel>
             <StackPanel>
                 <StackPanel Orientation="Horizontal">
@@ -70,11 +68,6 @@
                         <Button Content="{local:Text Source='分组与批量管理'}" Click="PinManagerClick" Margin="0,8,0,0"/>
                         <TextBlock Text="{local:Text Source='滚轮缩放 · Ctrl+滚轮调透明度&#10;右键管理 · 拖动移动'}" Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,8,0,12" LineHeight="21" TextWrapping="Wrap"/>
                     </StackPanel>
-                    <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-                        <Button Content="{local:Text Source='显示 / 隐藏全部钉图'}" Click="TogglePinsClick" Margin="0,0,0,7"/>
-                        <Button Content="{local:Text Source='解除全部穿透 / 锁定'}" Click="RecoverClick" Margin="0,0,0,7"/>
-                        <Button x:Name="RestoreButton" Content="{local:Text Source='恢复最近关闭的钉图'}" Click="RestoreClick" IsEnabled="False"/>
-                    </StackPanel>
                     <ListBox x:Name="PinList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="5,8"/></Style></ListBox.ItemContainerStyle>
                     </ListBox>
@@ -83,6 +76,8 @@
         </Grid>
         <DockPanel Grid.Row="4" Margin="0,18,0,0">
             <Button Content="{local:Text Source='退出'}" Click="ExitClick" DockPanel.Dock="Right" Padding="12,5" MinHeight="30"/>
+            <Button Content="{local:Text Source='解除全部穿透 / 锁定'}" Click="RecoverClick" DockPanel.Dock="Right" Padding="12,5" Margin="5,0"/>
+            <Button Content="{local:Text Source='显示 / 隐藏所有钉图'}" Click="TogglePinsClick" DockPanel.Dock="Right" Padding="12,5" Margin="5,0"/>
             <Button Content="{local:Text Source='恢复识别结果'}" Click="RecognitionRestoreClick" DockPanel.Dock="Right" Padding="12,5" Margin="5,0"/>
             <Button Content="{local:Text Source='联网识别 / 翻译'}" Click="RecognitionServiceClick" DockPanel.Dock="Right" Padding="12,5" Margin="5,0"/>
             <TextBlock x:Name="Footer" Text="{local:Text Source='本地处理 · Windows 桌面工具'}" Foreground="{DynamicResource SubtleBrush}" VerticalAlignment="Center" FontSize="12"/>

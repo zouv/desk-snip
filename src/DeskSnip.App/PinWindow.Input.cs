@@ -41,6 +41,12 @@ internal sealed partial class PinWindow
             if (e.ChangedButton != MouseButton.Left) return;
             if (e.ClickCount == 1 && inlineEditing && inlineCanvas != null) { inlineClickRevision = inlineCanvas.Document.Revision; inlineClickUtc = DateTime.UtcNow; Native.GetCursorPos(out inlineClickScreen); }
             if (e.ClickCount < 2) return;
+            if (inlineEditing && inlineCanvas != null)
+            {
+                var local = e.GetPosition(inlineCanvas);
+                if (local.X >= 0 && local.Y >= 0 && local.X <= inlineCanvas.Width && local.Y <= inlineCanvas.Height && inlineCanvas.HitText(new PixelPoint((int)local.X, (int)local.Y)))
+                { inlineClickRevision = -1; return; }
+            }
             if (inlineEditing && inlineCanvas != null && inlineClickRevision >= 0 && inlineCanvas.Document.Revision != inlineClickRevision && (DateTime.UtcNow - inlineClickUtc).TotalMilliseconds < 1000)
             { inlineCanvas.Document.Undo(); inlineCanvas.Refresh(); }
             inlineClickRevision = -1;

@@ -70,7 +70,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 | App/SettingsWindow.Pages/ReferenceControls/Input.cs、SettingsLayout.cs、ControlStyles.xaml | 15 类侧栏、分组偏好、动作/八场景按键、鼠标组合、颜色/数字、依赖草稿及固定操作底栏；ControlStyles 同时提供全局下拉/勾选/单选/页签样式 |
 | App/Windows/ShortcutKeys/ForegroundInput/GlobalMouse.cs、AppController.Actions/GlobalMouse.cs、GlobalMouseOverlay.cs | 按键格式/匹配、前台忽略/全屏判断、全局鼠标钩子及区域分派/遮罩 |
 | App/CaptureWindow.Input/PinWindow.Input/EditorWindow.Preferences.cs | 可配置内置键、钉图鼠标/侧键/拖动及标注偏好接线 |
-| App/Imaging | 格式归一、原像素导出、标注合成、旋转与镜像 |
+| App/Imaging | 格式归一、原像素导出、标注合成、旋转与镜像、文本转图片（TextImageRenderer） |
 | App/Windows | GDI 帧采集、Win32 热键/窗口适配 |
 | App/Windows/SystemIntegration.cs、PinFileChannel.cs | 当前账号的自启/图像右键入口及注册表回滚；有长度与超时限制的单实例图像命令 |
 | App/Windows/ControlChannel.cs | 隐藏控制窗口 `DeskSnipMain` 与注册消息 `DeskSnip.Control`，供外部工具触发截图 / 钉图显隐 |
@@ -99,7 +99,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 | 标注编辑与导出 | AnnotationCanvas.Down / Up / SelectAt / SelectIndex / TryBeginHandleDrag / UpdateHandleDrag / ResizeSelected / ChangeCorner / OpenTextEditor / LoadSavedStyles / SaveCurrentStyle；AnnotationDocument.Add / Undo / Redo / Clone；AnnotationRenderer.Flatten / CornerRadius；AnnotationStyleRules.Parse / Serialize；InlineAnnotationBar；AnnotationOptionsBar；AnnotationListBar；AnnotationToolDefaults；FloatingTools.SplitMenuButton；EditorWindow.Output |
 | 标注对象选择与移动 | AnnotationRenderer.HitTest / Bounds；AnnotationCanvas.SelectAt / BeginObjectDrag / UpdateObjectDrag / EndObjectDrag；AnnotationDocument.PreviewMove / Move |
 | 标注删除、样式与文字 | AnnotationDocument.Replace / Remove；AnnotationCanvas.ChangeStyle / ReplaceSelectedText / DeleteSelected；EditorWindow.ApplyFont；TextPrompt |
-| 图片导入与格式 | ImageFiles.Load / Normalize / Save；ImageTransforms.Apply |
+| 图片导入与格式 | ImageFiles.Load / Normalize / Save；ImageTransforms.Apply；AppController.PinClipboard；TextImageRenderer.Render |
 | 钉图、穿透与恢复 | PinWindow.SetInteraction / ResizeImage / RestoreInteraction / BeginInlineEdit / CommitInlineEdit / CurrentInlineOutput / BeginRightDrag / UpdateRightDrag / CopyAndClose / CloseFromEscape / ToggleSelectionBorder / BuildContextMenu；PinSelectionGlow；AppController.OpenPin / PinSelectionTick / ClearPinSelection / TogglePins / RestorePin |
 | 录屏状态与输出 | RecordingSession.Run / TogglePause / StopAsync；Mp4Writer.WriteFrame / Complete；GifWriter.WriteFrame；PlaybackWindow（录制结束时就地打开紧凑回放编辑器） |
 | 录屏控制与区域边框 | CaptureWindow.Plan / 录屏工具栏；RecordingPlan.FromSettings；RecordingAnnotationOverlay.SetTool / Annotations；AppController.RecordRegion / BuildRecordingOptions / DefaultRecordingPath；RecordingBar.Position / Update / ShowFinishing；RecordingRegionWindow |
@@ -197,7 +197,7 @@ Core 不依赖 WPF。App 将输入转换为 Core 模型，再由 WPF 或 Windows
 - 第一实例默认只驻留托盘，不显示主窗口；主窗口只创建句柄供热键使用。托盘图标设为隐藏时启动显示主窗口，避免没有入口。第二实例默认唤起已有实例并显示主窗口，--pin-file 通过受限管道发送图像路径；--background 保留后台自启兼容。启动集成只在用户保存相关设置时修改当前账号。
 - 锁定的移动缩放、鼠标关闭、按键关闭和拖拽接收为独立限制；销毁及退出绕过锁定。穿透救援工具栏不得在窗口关闭后重建。
 - 数字控件的禁用/联动作用于整个编辑器，不能只禁用文本而留下可改值的箭头。快捷键赋值用 SetCurrentValue 保留基础字段的双向绑定；页签选中字重不能继承到整页偏好。鼠标单击与拖动越过阈值后分别执行。
-- 隐藏录制工具栏时托盘保留显示/停止入口；隐藏托盘时强制显示录制工具栏。net48 管道读取取消需同时关闭连接，避免残缺请求长期阻塞。
+- 托盘不再提供开始录屏 / 显示录制工具栏 / 停止录制入口；隐藏托盘时仍强制显示录制工具栏。net48 管道读取取消需同时关闭连接，避免残缺请求长期阻塞。
 - 录屏开始不得再弹 RecordingSetup 确认框：预录参数唯一来自 CaptureWindow.Plan / RecordingPlan；`Ask` 工具栏模式按显示处理。音频设备固定取首个可用设备，需要 FFmpeg 时在开始前解析并报错。开始按钮固定在工具栏左侧；普通模式可选择 MP4/GIF/WebP 并写回设置，快速模式固定 MP4；模式/格式/FPS 使用与应用浮动栏一致的文字下拉，不回退默认 ComboBox。普通录制完成直接打开紧凑 PlaybackWindow 编辑器，快捷模式直接输出 MP4；两条路径都不得自动 `Show()` 主窗口（取消/倒计时取消除外）。
 - 回放编辑器点“保存录屏”必须直接弹文件夹选择；只有格式与原格式一致且无剪辑/倍速/音量/画质改动时才复制原文件，其他情况走 FFmpeg 并在状态栏显示进度/错误。高级剪辑控件在弹层中修改，弹层关闭后不得改变当前播放位置。
 - 图片/文件剪贴板写入统一经 ClipboardRetry：WPF SetDataObject 在 ExternalException/COMException 时最多重试 10 次、每次 50 ms；复制失败不能误导为“MP4 编码需要系统媒体组件”。钉图 CopyAndClose 先关闭钉图再复制，保证关闭动作不被剪贴板占用阻断。

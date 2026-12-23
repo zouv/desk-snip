@@ -431,6 +431,6 @@ internal sealed class AnnotationOptionsBar : FloatingToolbar
 
     private void FocusCanvas()
     {
-        canvas.Dispatcher.BeginInvoke(new Action(() => { Window.GetWindow(canvas)?.Activate(); canvas.Focus(); Keyboard.Focus(canvas); }));
+        canvas.Dispatcher.BeginInvoke(new Action(() => { Window.GetWindow(canvas)?.Activate(); if (canvas.IsEditingText) canvas.FocusTextEditor(); else { canvas.Focus(); Keyboard.Focus(canvas); } }));
     }
 }

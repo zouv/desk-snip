@@ -97,12 +97,12 @@ internal sealed partial class EditorWindow : ProductWindow
         void AppearanceChanged() { if (!synchronizingStyle) canvas.ChangeAppearance(canvas.Appearance.WithEditorStyle(fill.IsChecked == true, (AnnotationDash)dash.SelectedIndex, (double)opacity.SelectedItem, (AnnotationArrow)arrow.SelectedIndex, (double)effect.SelectedItem, textBackground.IsChecked == true)); }
         fill.Click += (_, _) => AppearanceChanged(); textBackground.Click += (_, _) => AppearanceChanged(); dash.SelectionChanged += (_, _) => AppearanceChanged(); arrow.SelectionChanged += (_, _) => AppearanceChanged(); effect.SelectionChanged += (_, _) => AppearanceChanged(); opacity.SelectionChanged += (_, _) => AppearanceChanged();
         bold.Click += (_, _) => { if (!synchronizingStyle) canvas.ChangeStyle(bold: bold.IsChecked == true); }; italic.Click += (_, _) => { if (!synchronizingStyle) canvas.ChangeStyle(italic: italic.IsChecked == true); };
-        undo = FloatingTools.Button(ToolGlyph.Undo, L.Get("撤销"), () => { canvas.Document.Undo(); canvas.Refresh(); }, "Ctrl+Z"); redo = FloatingTools.Button(ToolGlyph.Redo, L.Get("重做"), () => { canvas.Document.Redo(); canvas.Refresh(); }, "Ctrl+Y"); toolbar.Items.Children.Add(undo); toolbar.Items.Children.Add(redo);
+        undo = FloatingTools.Button(ToolGlyph.Undo, L.Get("撤销"), () => { canvas.CommitPendingText(); canvas.Document.Undo(); canvas.Refresh(); }, "Ctrl+Z"); redo = FloatingTools.Button(ToolGlyph.Redo, L.Get("重做"), () => { canvas.CommitPendingText(); canvas.Document.Redo(); canvas.Refresh(); }, "Ctrl+Y"); toolbar.Items.Children.Add(undo); toolbar.Items.Children.Add(redo);
         var styleButton = FloatingTools.Button(ToolGlyph.Styles, L.Get("标注样式"), () => { styles.Visibility = styles.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; }); toolbar.Items.Children.Add(styleButton);
         ConfigureQuickSettings(toolbar);
         foreach (var pair in new[] { (colors, L.Get("颜色")), (thickness, L.Get("线宽（px）")), (fonts, L.Get("字体")), (sizes, L.Get("字号")), (dash, L.Get("线型")), (arrow, L.Get("箭头样式")), (effect, L.Get("效果强度 / 放大倍率")), (opacity, L.Get("不透明度")) }) { pair.Item1.ToolTip = pair.Item2; System.Windows.Automation.AutomationProperties.SetName(pair.Item1, pair.Item2); }
         var more = FloatingTools.Menu(); remove = FloatingTools.Item(L.Get("删除标注"), canvas.DeleteSelected, "Delete"); duplicate = FloatingTools.Item(L.Get("复制标注"), canvas.DuplicateSelected, "Ctrl+D"); editText = FloatingTools.Item(L.Get("修改文字"), EditSelectedText); more.Items.Add(remove); more.Items.Add(duplicate); more.Items.Add(editText);
-        more.Items.Add(new Separator()); more.Items.Add(FloatingTools.Item(L.Get("清空标注"), () => { canvas.Document.Clear(); canvas.Refresh(); }, "Ctrl+Shift+Z")); more.Items.Add(FloatingTools.Item(L.Get("本地隐私遮挡"), () => { _ = DetectPrivacy(); }));
+        more.Items.Add(new Separator()); more.Items.Add(FloatingTools.Item(L.Get("清空标注"), () => { canvas.CommitPendingText(); canvas.Document.Clear(); canvas.Refresh(); }, "Ctrl+Shift+Z")); more.Items.Add(FloatingTools.Item(L.Get("本地隐私遮挡"), () => { _ = DetectPrivacy(); }));
         more.Items.Add(FloatingTools.Item(L.Get("识别二维码"), () =>
         {
             try { var results = Recognition.QrRecognition.Read(Output()); if (results.Length == 0) { status.Text = L.Get("未检测到二维码。"); return; } var prompt = new TextPrompt(string.Join(Environment.NewLine, results)) { Title = L.Get("二维码内容（确认后复制）"), Owner = this }; if (prompt.ShowDialog() == true) Clipboard.SetText(prompt.Value); }
@@ -131,6 +131,7 @@ internal sealed partial class EditorWindow : ProductWindow
     }
     private BitmapSource Output()
     {
+        canvas.CommitPendingText();
         var output = AnnotationRenderer.Flatten(canvas.Image, canvas.Document.Items);
         if (lastSaved != canvas.Revision) { remember(output); lastSaved = canvas.Revision; }
         return output;
@@ -166,18 +167,20 @@ internal sealed partial class EditorWindow : ProductWindow
             synchronizingStyle = true;
             try
             {
-                var argb = item?.Argb ?? canvas.Argb;
+                var styleItem = canvas.IsEditingText ? null : item;
+                var argb = styleItem?.Argb ?? canvas.Argb;
                 var colorIndex = colorValues.IndexOf(argb);
                 if (colorIndex < 0) { colorValues.Add(argb); colors.Items.Add("#" + argb.ToString("X8", CultureInfo.InvariantCulture)); colorIndex = colorValues.Count - 1; }
                 colors.SelectedIndex = colorIndex;
-                thickness.SelectedItem = (item?.Thickness ?? canvas.Thickness).ToString(CultureInfo.InvariantCulture);
-                fonts.Text = item?.FontFamily ?? canvas.FontFamily; sizes.Text = (item?.FontSize ?? canvas.FontSize).ToString(CultureInfo.InvariantCulture);
-                var appearance = item?.Appearance ?? canvas.Appearance;
+                thickness.SelectedItem = (styleItem?.Thickness ?? canvas.Thickness).ToString(CultureInfo.InvariantCulture);
+                fonts.Text = styleItem?.FontFamily ?? canvas.FontFamily; sizes.Text = (styleItem?.FontSize ?? canvas.FontSize).ToString(CultureInfo.InvariantCulture);
+                var appearance = styleItem?.Appearance ?? canvas.Appearance;
                 fill.IsChecked = appearance.Fill; textBackground.IsChecked = appearance.TextBackground; dash.SelectedIndex = (int)appearance.Dash; arrow.SelectedIndex = (int)appearance.Arrow; effect.SelectedItem = appearance.Effect; opacity.SelectedItem = appearance.Opacity;
             }
             finally { synchronizingStyle = false; }
         }
-        bold.IsChecked = item?.Bold ?? canvas.Bold; italic.IsChecked = item?.Italic ?? canvas.Italic;
+        var editingStyle = canvas.IsEditingText ? null : item;
+        bold.IsChecked = editingStyle?.Bold ?? canvas.Bold; italic.IsChecked = editingStyle?.Italic ?? canvas.Italic;
         status.Text = L.Join(L.Join(L.Format("{0} × {1} px · {2} 个标注 · ",canvas.Image.PixelWidth,canvas.Image.PixelHeight,canvas.Document.Items.Count),(item == null ? L.Get("点击同类标注重新编辑 · Alt 拖动复制 · Delete 删除") : L.Get("已选中：拖动移动 · Alt 拖动复制 · Delete 删除 · Esc 取消选择"))),L.Get(" · 显示缩放不改变导出尺寸"));
     }
     private void ApplyFont()
@@ -235,6 +238,9 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     private Annotation? preview;
     private int selectedIndex = -1;
     private Annotation? selectedReference;
+    private Annotation? lastCreated;
+    private Annotation? pendingTextEdit;
+    private PixelPoint pendingTextEditStart;
     private PixelPoint dragStart;
     private Rect dragBounds;
     private bool draggingObject;
@@ -248,6 +254,13 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     internal Cursor ToolCursor { get; private set; } = Cursors.Cross;
     internal int SelectedIndex => selectedIndex;
     internal Annotation? Selected => selectedIndex >= 0 && selectedIndex < Document.Items.Count && ReferenceEquals(Document.Items[selectedIndex], selectedReference) ? selectedReference : null;
+    internal bool HitText(PixelPoint point) => AnnotationRenderer.HitTest(Image, Document.Items, point, AnnotationKind.Text) >= 0 || AnnotationRenderer.HitTest(Image, Document.Items, point, AnnotationKind.Watermark) >= 0;
+    private int FindLastCreatedIndex()
+    {
+        var items = Document.Items;
+        for (var i = items.Count - 1; i >= 0; i--) if (ReferenceEquals(items[i], lastCreated)) return i;
+        return -1;
+    }
     internal uint Argb { get; set; } = 0xffed4f57;
     internal double Thickness { get; set; } = 3;
     internal string FontFamily { get; private set; } = "Microsoft YaHei UI";
@@ -257,16 +270,17 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     internal bool Italic { get; private set; }
     internal bool HideEditorChrome { get; set; }
     internal bool ExcludeTextPopupFromCapture { get; set; }
+    internal bool IsEditingText => textEditor != null;
     private bool pathBuilding;
     private Popup? textPopup;
     private TextBox? textEditor;
+    private double textScale = 1;
+    private Window? textWindow;
     private Annotation? editingText;
     private int editingTextIndex = -1;
     private AnnotationKind textKind = AnnotationKind.Text;
     private PixelPoint textPoint;
     private bool closingText;
-    private bool textFocused;
-    private DateTime lastTextCommit;
     private bool draggingHandle;
     private int handleIndex = -1;
     private Rect handleBounds;
@@ -294,6 +308,8 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     }
     internal void SetTool(AnnotationKind? kind)
     {
+        CommitPendingText();
+        lastCreated = null; pendingTextEdit = null;
         Kind = kind;
         if (kind.HasValue)
         {
@@ -372,13 +388,17 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     }
     internal void ChangeCorner(bool rounded)
     {
-        if (Selected == null || (Selected.Kind != AnnotationKind.Rectangle && Selected.Kind != AnnotationKind.RoundedRectangle)) return;
+        var selected = Selected;
+        var current = selected != null ? selectedIndex : FindLastCreatedIndex();
+        if (current < 0) return;
+        var item = Document.Items[current];
+        if (item.Kind != AnnotationKind.Rectangle && item.Kind != AnnotationKind.RoundedRectangle) return;
         var kind = rounded ? AnnotationKind.RoundedRectangle : AnnotationKind.Rectangle;
-        var appearance = rounded ? Selected.Appearance : Selected.Appearance.WithEditorStyle(Selected.Appearance.Fill, Selected.Appearance.Dash, Selected.Appearance.Opacity, Selected.Appearance.Arrow, Selected.Appearance.Effect, Selected.Appearance.TextBackground, 0);
-        if (Selected.Kind == kind && ReferenceEquals(appearance, Selected.Appearance)) return;
-        var item = Selected; var current = selectedIndex;
-        Document.Replace(current, new Annotation(kind, item.Points, item.Argb, item.Thickness, item.Text, item.FontFamily, item.FontSize, appearance, item.Bold, item.Italic));
-        Select(current);
+        var appearance = rounded ? item.Appearance : item.Appearance.WithEditorStyle(item.Appearance.Fill, item.Appearance.Dash, item.Appearance.Opacity, item.Appearance.Arrow, item.Appearance.Effect, item.Appearance.TextBackground, 0);
+        if (item.Kind == kind && ReferenceEquals(appearance, item.Appearance)) return;
+        var updated = new Annotation(kind, item.Points, item.Argb, item.Thickness, item.Text, item.FontFamily, item.FontSize, appearance, item.Bold, item.Italic);
+        Document.Replace(current, updated);
+        if (selected != null) Select(current); else { lastCreated = updated; InvalidateVisual(); Changed?.Invoke(); }
         SaveCurrentStyle();
     }
     private void Select(int itemIndex)
@@ -400,11 +420,13 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     }
     internal void DeleteSelected()
     {
+        CommitPendingText();
         if (Selected == null) return;
         if (Selected.Kind == AnnotationKind.Number && preferences.MarkRenumberAfterDelete && !preferences.MarkGlobalSerial) Document.RemoveAndRenumber(selectedIndex, preferences.MarkSerialStartAtZero); else Document.Remove(selectedIndex); ClearSelection();
     }
     internal void DuplicateSelected()
     {
+        CommitPendingText();
         if (Selected == null) return;
         var bounds = AnnotationRenderer.Bounds(Image, Selected);
         var dx = bounds.Right + 12 <= Width ? 12 : bounds.Left >= 12 ? -12 : 0;
@@ -439,16 +461,23 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     }
     internal void ChangeStyle(uint? argb = null, double? thickness = null, string? fontFamily = null, double? fontSize = null, bool? bold = null, bool? italic = null, AnnotationAppearance? appearance = null)
     {
-        var item = Selected;
+        var selected = Selected;
+        var targetIndex = selected != null ? selectedIndex : FindLastCreatedIndex();
+        var target = targetIndex >= 0 ? Document.Items[targetIndex] : null;
         var nextArgb = argb ?? Argb; var nextThickness = thickness ?? Thickness;
         var nextFamily = fontFamily ?? FontFamily; var nextSize = fontSize ?? FontSize;
         var nextBold = bold ?? Bold; var nextItalic = italic ?? Italic; var nextAppearance = appearance ?? Appearance;
         if (nextArgb == Argb && nextThickness == Thickness && nextFamily == FontFamily && nextSize == FontSize && nextBold == Bold && nextItalic == Italic && SameAppearance(nextAppearance, Appearance)) return;
         // 通过不可变模型先验证，失败时当前样式与文档都保持原值。
-        var candidate = new Annotation(item?.Kind ?? Kind ?? AnnotationKind.Text, (IEnumerable<PixelPoint>?)item?.Points ?? new[] { new PixelPoint(0, 0) },
-            nextArgb, nextThickness, item?.Text ?? "", nextFamily, nextSize, nextAppearance, nextBold, nextItalic);
+        var candidate = new Annotation(target?.Kind ?? Kind ?? AnnotationKind.Text, (IEnumerable<PixelPoint>?)target?.Points ?? new[] { new PixelPoint(0, 0) },
+            nextArgb, nextThickness, target?.Text ?? "", nextFamily, nextSize, nextAppearance, nextBold, nextItalic);
         Argb = nextArgb; Thickness = nextThickness; FontFamily = nextFamily; FontSize = nextSize; Bold = nextBold; Italic = nextItalic; Appearance = nextAppearance;
-        if (item != null) { Document.Replace(selectedIndex, candidate); Select(selectedIndex); }
+        if (textEditor != null) { UpdateTextEditorStyle(); InvalidateVisual(); Changed?.Invoke(); }
+        else if (target != null)
+        {
+            Document.Replace(targetIndex, candidate);
+            if (selected != null) Select(targetIndex); else { lastCreated = candidate; InvalidateVisual(); Changed?.Invoke(); }
+        }
         else { InvalidateVisual(); Changed?.Invoke(); }
         SaveCurrentStyle();
     }
@@ -456,7 +485,15 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     {
         if (SameAppearance(Appearance, value)) return;
         Appearance = value;
-        if (Selected != null) { Document.Replace(selectedIndex, Selected.WithStyle(Selected.Argb, Selected.Thickness, appearance: value)); Select(selectedIndex); }
+        var selected = Selected;
+        var targetIndex = selected != null ? selectedIndex : FindLastCreatedIndex();
+        if (textEditor != null) { UpdateTextEditorStyle(); InvalidateVisual(); Changed?.Invoke(); }
+        else if (targetIndex >= 0)
+        {
+            var target = Document.Items[targetIndex]; var updated = target.WithStyle(target.Argb, target.Thickness, appearance: value);
+            Document.Replace(targetIndex, updated);
+            if (selected != null) Select(targetIndex); else { lastCreated = updated; InvalidateVisual(); Changed?.Invoke(); }
+        }
         else { InvalidateVisual(); Changed?.Invoke(); }
         SaveCurrentStyle();
     }
@@ -479,24 +516,52 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     private void OpenTextEditor(string value)
     {
         CloseTextPopup();
-        var existing = editingText;
-        var color = existing?.Argb ?? Argb; var family = existing?.FontFamily ?? FontFamily; var size = existing?.FontSize ?? FontSize;
-        var useBold = existing?.Bold ?? Bold; var useItalic = existing?.Italic ?? Italic;
-        var scale = LayoutTransform is ScaleTransform transform && transform.ScaleX > 0 ? transform.ScaleX : 1;
-        var brush = new SolidColorBrush(Color.FromArgb((byte)(color >> 24), (byte)(color >> 16), (byte)(color >> 8), (byte)color));
-        var input = new TextBox { Text = value, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0), Padding = new Thickness(2), Background = Brushes.Transparent, Foreground = brush, CaretBrush = brush, FontFamily = new FontFamily(family), FontSize = Math.Max(8, size * scale), FontWeight = useBold ? FontWeights.Bold : FontWeights.Normal, FontStyle = useItalic ? FontStyles.Italic : FontStyles.Normal, MinWidth = 120, MaxWidth = Math.Max(120, (Width - textPoint.X) * scale), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        textScale = LayoutTransform is ScaleTransform transform && transform.ScaleX > 0 ? transform.ScaleX : 1;
+        var input = new TextBox
+        {
+            Text = value, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0), Padding = new Thickness(0),
+            Background = Brushes.Transparent, MinWidth = 1, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
         textEditor = input;
-        var border = new Border { Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)), BorderBrush = Ui.Accent, BorderThickness = new Thickness(1), Padding = new Thickness(2), Child = input };
+        UpdateTextEditorStyle();
+        var border = new Border { Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)), Child = input };
         var popup = new Popup { PlacementTarget = this, Placement = PlacementMode.Absolute, AllowsTransparency = true, StaysOpen = true, Child = border };
-        var screen = PointToScreen(new Point(textPoint.X, textPoint.Y)); popup.HorizontalOffset = screen.X; popup.VerticalOffset = screen.Y; textPopup = popup;
+        var connected = PresentationSource.FromVisual(this) != null;
+        if (connected)
+        {
+            var screen = PointToScreen(new Point(textPoint.X, textPoint.Y));
+            var dpi = VisualTreeHelper.GetDpi(this);
+            popup.HorizontalOffset = screen.X / dpi.DpiScaleX; popup.VerticalOffset = screen.Y / dpi.DpiScaleY;
+        }
+        textPopup = popup;
         input.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { CancelTextEditor(); e.Handled = true; } else if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { CommitTextEditor(); e.Handled = true; } };
         input.PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Left) TextEditorPointerDown?.Invoke(); };
-        input.GotKeyboardFocus += (_, _) => textFocused = true;
-        input.LostKeyboardFocus += (_, _) => { if (textFocused) { lastTextCommit = DateTime.UtcNow; CommitTextEditor(); } };
-        popup.IsOpen = true;
+        textWindow = Window.GetWindow(this);
+        if (textWindow != null) textWindow.Deactivated += OnTextWindowDeactivated;
+        if (connected) popup.IsOpen = true;
         if (ExcludeTextPopupFromCapture && PresentationSource.FromVisual(input) is HwndSource source) Native.SetWindowDisplayAffinity(source.Handle, 0x11);
         Dispatcher.BeginInvoke(new Action(() => { if (textEditor == input) { input.Focus(); input.CaretIndex = input.Text.Length; } }), DispatcherPriority.Input);
     }
+    private void OnTextWindowDeactivated(object? sender, EventArgs e)
+    {
+        if (textEditor == null) return;
+        var foreground = Native.GetForegroundWindow(); Native.GetWindowThreadProcessId(foreground, out var process);
+        if (process == System.Diagnostics.Process.GetCurrentProcess().Id) return;
+        CommitTextEditor();
+    }
+    /// <summary>输入中的文字与最终渲染共用同一套字体、颜色和换行宽度，修改样式时实时刷新弹层。</summary>
+    private void UpdateTextEditorStyle()
+    {
+        if (textEditor == null) return;
+        var brush = new SolidColorBrush(Color.FromArgb((byte)((Argb >> 24) * Appearance.Opacity), (byte)(Argb >> 16), (byte)(Argb >> 8), (byte)Argb));
+        textEditor.Foreground = brush; textEditor.CaretBrush = brush;
+        textEditor.FontFamily = new FontFamily(FontFamily);
+        textEditor.FontSize = Math.Max(1, FontSize * textScale);
+        textEditor.FontWeight = Bold ? FontWeights.Bold : FontWeights.Normal;
+        textEditor.FontStyle = Italic ? FontStyles.Italic : FontStyles.Normal;
+        textEditor.MaxWidth = Math.Max(1, (Width - textPoint.X) * textScale);
+    }
+    internal void FocusTextEditor() { if (textEditor != null) { textEditor.Focus(); Keyboard.Focus(textEditor); } }
     private void CommitTextEditor()
     {
         if (closingText || textEditor == null) return;
@@ -509,8 +574,12 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
             else { InvalidateVisual(); Changed?.Invoke(); }
             editingText = null; editingTextIndex = -1; return;
         }
-        if (existing != null && index >= 0 && index < Document.Items.Count && ReferenceEquals(Document.Items[index], existing)) { Document.Replace(index, existing.WithText(value)); Select(index); }
-        else { Document.Add(new Annotation(kind, new[] { point }, Argb, Thickness, value, FontFamily, FontSize, Appearance, Bold, Italic)); Select(Document.Items.Count - 1); }
+        if (existing != null && index >= 0 && index < Document.Items.Count && ReferenceEquals(Document.Items[index], existing))
+        {
+            var updated = new Annotation(existing.Kind, existing.Points, Argb, Thickness, value, FontFamily, FontSize, Appearance, Bold, Italic);
+            Document.Replace(index, updated); lastCreated = updated;
+        }
+        else { var created = new Annotation(kind, new[] { point }, Argb, Thickness, value, FontFamily, FontSize, Appearance, Bold, Italic); Document.Add(created); lastCreated = created; }
         editingText = null; editingTextIndex = -1; Refresh();
     }
     /// <summary>复制/关闭前提交尚未结束的文字输入，避免正在编辑的内容丢失。</summary>
@@ -520,7 +589,8 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     {
         closingText = true;
         if (textPopup != null) { textPopup.IsOpen = false; textPopup = null; }
-        textEditor = null; closingText = false; textFocused = false;
+        if (textWindow != null) { textWindow.Deactivated -= OnTextWindowDeactivated; textWindow = null; }
+        textEditor = null; closingText = false;
     }
     private void CloseTextEditor() { CloseTextPopup(); editingText = null; editingTextIndex = -1; }
     internal void BeginObjectDrag(PixelPoint point, bool copy)
@@ -554,7 +624,7 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     }
     private void CancelInteraction()
     {
-        stroke.Clear(); preview = null; draggingObject = false; copyingObject = false; pathBuilding = false; draggingHandle = false; handleIndex = -1;
+        stroke.Clear(); preview = null; draggingObject = false; copyingObject = false; pathBuilding = false; draggingHandle = false; handleIndex = -1; pendingTextEdit = null;
         if (IsMouseCaptured) ReleaseMouseCapture();
         InvalidateVisual();
     }
@@ -647,19 +717,21 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     private void Down(object sender, MouseButtonEventArgs e)
     {
         if (textEditor != null) { CommitTextEditor(); e.Handled = true; return; }
-        if ((DateTime.UtcNow - lastTextCommit).TotalMilliseconds < 150) { e.Handled = true; return; }
         Focus(); var point = Point(e);
         if (Selected != null && TryBeginHandleDrag(point)) { CaptureMouse(); e.Handled = true; return; }
         if (Kind == AnnotationKind.Polyline && pathBuilding)
         {
             stroke.Add(point); preview = MakeAnnotation(stroke); if (e.ClickCount == 2) FinishPath(); InvalidateVisual(); e.Handled = true; return;
         }
+        var previous = Selected;
+        var wasSelectedText = previous != null && (previous.Kind == AnnotationKind.Text || previous.Kind == AnnotationKind.Watermark) && AnnotationRenderer.HitTest(Image, new[] { previous }, point) == 0;
+        pendingTextEdit = null;
         if (SelectAt(point))
         {
             if (e.ClickCount == 2 && Selected?.Kind == AnnotationKind.Arrow && preferences.MarkArrowDoubleClickDisable) { SetTool(null); e.Handled = true; return; }
-            if (e.ClickCount == 2 && Selected?.Kind == AnnotationKind.Text && (Keyboard.Modifiers & ModifierKeys.Alt) == 0)
-            { EditSelectedText(); e.Handled = true; return; }
-            BeginObjectDrag(point, (Keyboard.Modifiers & ModifierKeys.Alt) != 0); CaptureMouse(); e.Handled = true; return;
+            BeginObjectDrag(point, (Keyboard.Modifiers & ModifierKeys.Alt) != 0); CaptureMouse();
+            if (wasSelectedText && ReferenceEquals(Selected, previous) && (Keyboard.Modifiers & ModifierKeys.Alt) == 0) { pendingTextEdit = Selected; pendingTextEditStart = point; }
+            e.Handled = true; return;
         }
         if (!Kind.HasValue) { e.Handled = true; return; }
         if (Kind == AnnotationKind.Text || Kind == AnnotationKind.Watermark)
@@ -671,7 +743,7 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
         if (Kind == AnnotationKind.Number)
         {
             var number = preferences.MarkGlobalSerial ? System.Threading.Interlocked.Increment(ref globalSerial) - (preferences.MarkSerialStartAtZero ? 1 : 0) : Document.Items.Where(a => a.Kind == AnnotationKind.Number).Select(a => int.TryParse(a.Text, out var n) ? n + 1 : 0).DefaultIfEmpty(preferences.MarkSerialStartAtZero ? 0 : 1).Max();
-            Document.Add(new Annotation(Kind.Value, new[] { point }, Argb, Thickness, number.ToString(CultureInfo.InvariantCulture), FontFamily, FontSize, Appearance)); Refresh(); return;
+            var created = new Annotation(Kind.Value, new[] { point }, Argb, Thickness, number.ToString(CultureInfo.InvariantCulture), FontFamily, FontSize, Appearance); Document.Add(created); lastCreated = created; Refresh(); return;
         }
         if (Kind == AnnotationKind.Polyline) { stroke.Clear(); stroke.Add(point); pathBuilding = true; e.Handled = true; return; }
         stroke.Clear(); stroke.Add(point); CaptureMouse(); e.Handled = true;
@@ -680,7 +752,7 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     {
         pointer = Point(e); InvalidateVisual();
         if (draggingHandle && IsMouseCaptured) { UpdateHandleDrag(Point(e)); return; }
-        if (draggingObject && IsMouseCaptured) { UpdateObjectDrag(Point(e), (Keyboard.Modifiers & ModifierKeys.Shift) != 0); return; }
+        if (draggingObject && IsMouseCaptured) { var drag = Point(e); if (pendingTextEdit != null && Distance(drag, pendingTextEditStart) > 2) pendingTextEdit = null; UpdateObjectDrag(drag, (Keyboard.Modifiers & ModifierKeys.Shift) != 0); return; }
         if (pathBuilding) { preview = MakeAnnotation(stroke.Concat(new[] { Point(e) })); InvalidateVisual(); return; }
         if (!IsMouseCaptured || stroke.Count == 0) return;
         var point = Point(e);
@@ -701,17 +773,23 @@ internal sealed partial class AnnotationCanvas : FrameworkElement
     private void Up(object sender, MouseButtonEventArgs e)
     {
         if (draggingHandle) { EndHandleDrag(); e.Handled = true; return; }
-        if (draggingObject) { UpdateObjectDrag(Point(e), (Keyboard.Modifiers & ModifierKeys.Shift) != 0); EndObjectDrag(); e.Handled = true; return; }
+        if (draggingObject)
+        {
+            var edit = pendingTextEdit; pendingTextEdit = null;
+            if (edit != null) { CancelInteraction(); EditSelectedText(); }
+            else { UpdateObjectDrag(Point(e), (Keyboard.Modifiers & ModifierKeys.Shift) != 0); EndObjectDrag(); }
+            e.Handled = true; return;
+        }
         if (pathBuilding) return;
         if (stroke.Count == 0) return;
         Move(sender, e);
-        if (preview != null) Document.Add(preview);
-        else if (IsBrush(Kind)) Document.Add(MakeAnnotation(stroke));
+        var created = preview ?? (IsBrush(Kind) ? MakeAnnotation(stroke) : null);
+        if (created != null) { Document.Add(created); lastCreated = created; }
         stroke.Clear(); preview = null; ReleaseMouseCapture(); Refresh(); e.Handled = true;
     }
     private static bool IsBrush(AnnotationKind? kind) => kind == AnnotationKind.Pen || kind == AnnotationKind.Highlight || kind == AnnotationKind.MosaicPen || kind == AnnotationKind.CoverPen || kind == AnnotationKind.EraserPen;
     private Annotation MakeAnnotation(IEnumerable<PixelPoint> points) => new Annotation(Kind!.Value, points, Argb, Thickness, fontFamily: FontFamily, fontSize: FontSize, appearance: Appearance, bold: Bold, italic: Italic);
-    private void FinishPath() { if (stroke.Count < 2) return; Document.Add(MakeAnnotation(stroke)); CancelInteraction(); Refresh(); }
+    private void FinishPath() { if (stroke.Count < 2) return; var created = MakeAnnotation(stroke); Document.Add(created); lastCreated = created; CancelInteraction(); Refresh(); }
 }
 
 internal sealed class TextPrompt : ProductWindow

@@ -75,6 +75,8 @@ internal sealed partial class CaptureWindow : ProductWindow
     private bool inlineResizing;
     private PixelRect inlineResizeSelection;
     private AnnotationCanvas? recordingCanvas;
+    private InlineAnnotationBar? recordingInlineBar;
+    private AnnotationListBar? recordingAnnotationList;
     private AnnotationKind? recordingMarkingKind;
     private readonly List<(Button Button, AnnotationKind?[] Kinds)> recordToolButtons = new List<(Button, AnnotationKind?[])>();
     private bool inlineEditing;
@@ -318,10 +320,20 @@ internal sealed partial class CaptureWindow : ProductWindow
         if (recordingCanvas == null)
         {
             var canvas = new AnnotationCanvas(TransparentLayer(Selection.Width, Selection.Height), settings) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, HideEditorChrome = true, ExcludeTextPopupFromCapture = true, IsHitTestVisible = false };
-            recordingCanvas = canvas; canvas.ToolChanged += () => recordingMarkingKind = canvas.LastTool;
+            recordingCanvas = canvas;
+            canvas.ToolChanged += () =>
+            {
+                recordingMarkingKind = canvas.Kind;
+                canvas.IsHitTestVisible = canvas.Kind.HasValue;
+                if (recordingInputPlate != null) recordingInputPlate.Visibility = canvas.Kind.HasValue ? Visibility.Visible : Visibility.Collapsed;
+                UpdateRecordToolSelection(); Redraw();
+            };
             // 画布底图 alpha 0 保证未选工具时鼠标穿透；输入板只在画布下方提供 alpha 1，选定工具后才显示。
             recordingInputPlate = new Rectangle { Width = Selection.Width, Height = Selection.Height, Fill = TransparentHitBrush, Visibility = Visibility.Collapsed };
             surface.Children.Insert(0, recordingInputPlate); surface.Children.Insert(1, canvas);
+            recordingInlineBar = new InlineAnnotationBar(canvas, settings, withFinish: false, showShortcuts: settings.ScreenshotShowShortcuts) { Visibility = Visibility.Collapsed };
+            recordingAnnotationList = new AnnotationListBar(canvas) { Visibility = Visibility.Collapsed };
+            surface.Children.Add(recordingInlineBar); surface.Children.Add(recordingAnnotationList);
         }
         var activeCanvas = recordingCanvas;
         activeCanvas.SetTool(kind); recordingMarkingKind = kind; activeCanvas.IsHitTestVisible = kind.HasValue;
@@ -332,6 +344,8 @@ internal sealed partial class CaptureWindow : ProductWindow
     }
     private void RemoveRecordingLayer()
     {
+        if (recordingInlineBar != null) { surface.Children.Remove(recordingInlineBar); recordingInlineBar = null; }
+        if (recordingAnnotationList != null) { surface.Children.Remove(recordingAnnotationList); recordingAnnotationList = null; }
         if (recordingCanvas != null) { surface.Children.Remove(recordingCanvas); recordingCanvas = null; }
         if (recordingInputPlate != null) { surface.Children.Remove(recordingInputPlate); recordingInputPlate = null; }
         recordingMarkingKind = null;
@@ -538,7 +552,7 @@ internal sealed partial class CaptureWindow : ProductWindow
     private bool IsControl(DependencyObject? source)
     {
         for (var node = source; node != null; node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
-            if (ReferenceEquals(node, info) || ReferenceEquals(node, actions) || ReferenceEquals(node, recordActions) || ReferenceEquals(node, modes) || ReferenceEquals(node, inlineCanvas) || ReferenceEquals(node, inlineBar) || ReferenceEquals(node, annotationList) || ReferenceEquals(node, recordingCanvas)) return true;
+            if (ReferenceEquals(node, info) || ReferenceEquals(node, actions) || ReferenceEquals(node, recordActions) || ReferenceEquals(node, modes) || ReferenceEquals(node, inlineCanvas) || ReferenceEquals(node, inlineBar) || ReferenceEquals(node, annotationList) || ReferenceEquals(node, recordingCanvas) || ReferenceEquals(node, recordingInlineBar) || ReferenceEquals(node, recordingAnnotationList)) return true;
         return false;
     }
     internal void SetSelection(PixelRect selection)
@@ -757,6 +771,9 @@ internal sealed partial class CaptureWindow : ProductWindow
             return;
         }
         if (e.ClickCount < 2) return;
+        var local = e.GetPosition(inlineCanvas);
+        if (local.X >= 0 && local.Y >= 0 && local.X <= inlineCanvas.Width && local.Y <= inlineCanvas.Height && inlineCanvas.HitText(new PixelPoint((int)local.X, (int)local.Y)))
+        { inlineClickRevision = -1; return; }
         if (inlineClickRevision >= 0 && inlineCanvas.Document.Revision != inlineClickRevision && (DateTime.UtcNow - inlineClickUtc).TotalMilliseconds < 1000)
         { inlineCanvas.Document.Undo(); inlineCanvas.Refresh(); }
         inlineClickRevision = -1;
@@ -889,7 +906,7 @@ internal sealed partial class CaptureWindow : ProductWindow
         Redraw(); Activate(); ForceForeground();
         if (inlineEditing && inlineCanvas != null) inlineCanvas.Focus(); else { Focus(); Keyboard.Focus(this); }
     }
-    internal BitmapSource? BuildInlineOutput() => inlineCanvas == null ? null : AnnotationRenderer.Flatten(inlineCanvas.Image, inlineCanvas.Document.Items);
+    internal BitmapSource? BuildInlineOutput() { if (inlineCanvas == null) return null; inlineCanvas.CommitPendingText(); return AnnotationRenderer.Flatten(inlineCanvas.Image, inlineCanvas.Document.Items); }
     private void CopySample(bool coordinates)
     {
         try
@@ -972,10 +989,13 @@ internal sealed partial class CaptureWindow : ProductWindow
         var viewport = new Rect(0, 0, surface.ActualWidth, surface.ActualHeight);
         var activeActions = recordingMode ? recordActions : actions;
         actions.Visibility = recordingMode || Selection.IsEmpty || dragging || toolsHidden ? Visibility.Collapsed : Visibility.Visible;
-        recordActions.Visibility = !recordingMode || Selection.IsEmpty || dragging || toolsHidden ? Visibility.Collapsed : Visibility.Visible;
+        recordActions.Visibility = !recordingMode || Selection.IsEmpty || dragging || toolsHidden || recordingTransition ? Visibility.Collapsed : Visibility.Visible;
+        var showInline = inlineEditing && inlineBar != null && !toolsHidden && !inlineResizing;
+        var showRecordingTools = recordingMode && !recordingTransition && !inlineEditing && recordingInlineBar != null && recordingCanvas != null && recordingCanvas.Kind.HasValue && !Selection.IsEmpty && !dragging;
         Rect actionRect;
-        if (inlineEditing && inlineBar != null && !toolsHidden && !inlineResizing)
+        if (showInline && inlineBar != null)
         {
+            if (recordingInlineBar != null) recordingInlineBar.Visibility = Visibility.Collapsed;
             inlineBar.Visibility = Visibility.Visible;
             var available = Math.Max(1, surface.ActualWidth - 16);
             inlineBar.MaxWidth = Math.Max(240, Math.Min(700, available * .55));
@@ -986,29 +1006,48 @@ internal sealed partial class CaptureWindow : ProductWindow
             Place(inlineBar, row.Inline); Place(activeActions, row.Actions);
             actionRect = row.Actions;
         }
+        else if (showRecordingTools && recordingInlineBar != null)
+        {
+            if (inlineBar != null) inlineBar.Visibility = Visibility.Collapsed;
+            recordingInlineBar.Visibility = Visibility.Visible;
+            var available = Math.Max(1, surface.ActualWidth - 16);
+            recordingInlineBar.MaxWidth = Math.Max(240, Math.Min(700, available * .55));
+            recordingInlineBar.Measure(new Size(recordingInlineBar.MaxWidth, double.PositiveInfinity));
+            activeActions.MaxWidth = Math.Max(200, Math.Min(900, available - recordingInlineBar.DesiredSize.Width - 6));
+            activeActions.Measure(new Size(activeActions.MaxWidth, double.PositiveInfinity));
+            var row = FloatingLayout.InlineRow(viewport, rect, recordingInlineBar.DesiredSize, activeActions.DesiredSize);
+            Place(recordingInlineBar, row.Inline); Place(activeActions, row.Actions);
+            actionRect = row.Actions;
+        }
         else
         {
             if (inlineBar != null) inlineBar.Visibility = Visibility.Collapsed;
+            if (recordingInlineBar != null) recordingInlineBar.Visibility = Visibility.Collapsed;
             activeActions.MaxWidth = Math.Max(1, Math.Min(recordingMode ? 900 : 650, surface.ActualWidth - 16)); activeActions.Measure(new Size(activeActions.MaxWidth, double.PositiveInfinity));
             actionRect = activeActions.Visibility == Visibility.Visible ? FloatingLayout.Actions(viewport, rect, activeActions.DesiredSize) : Rect.Empty;
             if (!actionRect.IsEmpty) Place(activeActions, actionRect);
         }
-        if (annotationList != null)
+        var listCanvas = inlineEditing ? inlineCanvas : recordingMode && !recordingTransition ? recordingCanvas : null;
+        var listBar = inlineEditing ? annotationList : recordingMode && !recordingTransition ? recordingAnnotationList : null;
+        if (annotationList != null) annotationList.Visibility = Visibility.Collapsed;
+        if (recordingAnnotationList != null) recordingAnnotationList.Visibility = Visibility.Collapsed;
+        if (listBar != null && listCanvas != null)
         {
-            annotationList.Visibility = inlineEditing && !toolsHidden && !inlineResizing && inlineCanvas != null && inlineCanvas.Document.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (annotationList.Visibility == Visibility.Visible)
+            var showList = listCanvas.Document.Items.Count > 0 && !toolsHidden && !inlineResizing && (inlineEditing || listCanvas.Kind.HasValue && !Selection.IsEmpty);
+            listBar.Visibility = showList ? Visibility.Visible : Visibility.Collapsed;
+            if (showList)
             {
                 var listTop = Math.Max(viewport.Top + 8, Math.Min(rect.Top, viewport.Bottom - 80));
                 var fullMax = Math.Max(80, viewport.Bottom - 8 - listTop);
-                annotationList.MaxHeight = fullMax;
-                annotationList.Measure(new Size(double.PositiveInfinity, fullMax));
-                var provisional = FloatingLayout.AnnotationList(viewport, rect, annotationList.DesiredSize);
+                listBar.MaxHeight = fullMax;
+                listBar.Measure(new Size(double.PositiveInfinity, fullMax));
+                var provisional = FloatingLayout.AnnotationList(viewport, rect, listBar.DesiredSize);
                 if (!actionRect.IsEmpty && actionRect.Top >= rect.Bottom && provisional.Left < actionRect.Right && provisional.Right > actionRect.Left)
                 {
-                    annotationList.MaxHeight = Math.Max(80, actionRect.Top - 4 - listTop);
-                    annotationList.Measure(new Size(double.PositiveInfinity, annotationList.MaxHeight));
+                    listBar.MaxHeight = Math.Max(80, actionRect.Top - 4 - listTop);
+                    listBar.Measure(new Size(double.PositiveInfinity, listBar.MaxHeight));
                 }
-                Place(annotationList, FloatingLayout.AnnotationList(viewport, rect, annotationList.DesiredSize));
+                Place(listBar, FloatingLayout.AnnotationList(viewport, rect, listBar.DesiredSize));
             }
         }
         info.Visibility = inlineEditing || recordingMode || toolsHidden || !settings.ScreenshotShowInfoBar && !info.IsExpanded ? Visibility.Collapsed : Visibility.Visible;
@@ -1020,7 +1059,7 @@ internal sealed partial class CaptureWindow : ProductWindow
         var modeRect = Selection.IsEmpty ? FloatingLayout.Clamp(viewport, new Point(viewport.Right - modes.DesiredSize.Width - 12, 24), modes.DesiredSize) : FloatingLayout.Modes(viewport, rect, modes.DesiredSize, infoRect, actionRect);
         Place(modes, modeRect);
         var guideVisible = settings.ScreenshotGuideVisibility == "Always" || settings.ScreenshotGuideVisibility == "Alt" && alt;
-        magnifier.Visibility = !recordingTransition && !inlineEditing && !recordingMode && (magnifierPinned || settings.ScreenshotShowMagnifier && Selection.IsEmpty || settings.GuideMagnifier && guideVisible) ? Visibility.Visible : Visibility.Collapsed;
+        magnifier.Visibility = !recordingTransition && !inlineEditing && !recordingMode && (magnifierPinned || settings.ScreenshotShowMagnifier || settings.GuideMagnifier && guideVisible) ? Visibility.Visible : Visibility.Collapsed;
         magnifier.Update(cursor, Selection, colorFormat, relativeCoordinates);
         var mouseX = (cursor.X - bounds.X) * sx; var mouseY = (cursor.Y - bounds.Y) * sy;
         var mx = mouseX + 25 + magnifier.Width < surface.ActualWidth ? mouseX + 25 : mouseX - magnifier.Width - 25;

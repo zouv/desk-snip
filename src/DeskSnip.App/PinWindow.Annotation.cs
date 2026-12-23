@@ -82,7 +82,7 @@ internal sealed partial class PinWindow
     internal void CommitInlineEdit()
     {
         if (!inlineEditing || inlineCanvas == null) return;
-        var output = AnnotationRenderer.Flatten(inlineCanvas.Image, inlineCanvas.Document.Items);
+        var output = CurrentInlineOutput();
         var baseImage = inlineCanvas.Image; var document = inlineCanvas.Document.Clone();
         var kind = inlineCanvas.LastTool;
         EndInlineEdit();

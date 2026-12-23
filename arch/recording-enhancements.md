@@ -2,7 +2,7 @@
 
 - `RecordingSetup` 为旧对话框，当前录制流程不再打开；两路 WASAPI 设备、帧率/倒计时/画质和 FFmpeg 路径由设置页与 CaptureWindow.Plan 提供。设备检测无结果时阻止选中的声音录制。`RecordingOptions` 非空启用增强模式，缺 FFmpeg 时仍可基础 MP4/GIF。
 - `RecordingAnnotationOverlay` 用透明画布覆盖录制区，初始为“选择”工具并点击穿透、不抢焦点；选定标记工具后才接收绘制，录制中控制条通过 `SetTool` 切换同一画布，标注命中遵循 `AnnotationRenderer` 的空心描边/填充规则。
-- `RecordingToolbarDisplayMode` 的 Ask/Always/Hidden 控制设置窗口的工具栏选择；隐藏托盘时强制显示工具栏。托盘提供显示/停止入口，录制中改为隐藏托盘也显示工具栏。
+- `RecordingToolbarDisplayMode` 的 Ask/Always/Hidden 控制设置窗口的工具栏选择；隐藏托盘时强制显示工具栏。托盘不再提供显示/停止入口。
 - `AppController.QuickRecordingPath(format, region)` 只用于快速模式的 MP4 规则（独立目录/模板/覆盖及实际区域尺寸）；普通模式写入 `LocalStore.NewPendingRecordingPath` 的内部待确认目录。AfterRecordingSaved 统一保存/另存/转换/剪辑/恢复成功后的文件或路径复制与音效；普通录制在用户点保存后才回调，PlaybackWindow/RecordingRecoveryWindow 通过 outputSaved 接线。RecordingCloseAfterExport 控制返回主窗/自动成片及回放导出后关闭。
 - `RecordingSession.RunEnhanced` 用 MF 编码，每约 2 秒收尾成独立片段；`RecordingJournal` 在专用 `recording-drafts/<id>` 目录原子登记已完成片段。失败保留素材，最后尚未收尾的片段可能丢失。
 - `AudioCapture` 分别保存系统声和麦克风 WAV。`AudioTimeline.Place` 以排除暂停的录制时间定位音频包，补静音并丢弃重复采样。启动后设备参数固定；音频设备中断保留片段。实际设备同步和长时稳定性仍需验收。
@@ -20,3 +20,5 @@
 - `RecordingRecoveryWindow` 重导已登记片段，`WaveRecovery.Repair` 修复 WAV 长度后恢复音轨；删除素材仅在产品确认后经管理路径删除已知文件。历史 `RecordingId` 关联素材，素材删掉后仍可播放成片。
 - FFmpeg 是可配置外部程序，默认查 tools/ 或 PATH，发行包不自动捆绑其本机安装。NAudio.Wasapi 用于设备和 PCM 采集，Windows SDK Contracts 用于 OCR。
 - 验证：合成双音轨、剪辑/裁剪/倍速、视频解码、GIF/WebP 签名、取消保留目标、增强录制暂停/素材、硬件探测、负时间音频前缀裁剪和 WAV 头恢复；捕获中断后已收尾片段可重导。键鼠事件、摄像头、可拖动剪辑手柄仍留在对照表。
+
+- 录屏选区 `CaptureWindow.SetRecordingMarking` 选中工具时自动显示 `InlineAnnotationBar`/`AnnotationOptionsBar` 与 `AnnotationListBar`，切回选择工具（或选区变化/切回截图）时移除；`RecordingAnnotationOverlay` 同样在 `canvas.Kind.HasValue` 时自动打开工具栏与列表 Popup，Popup 窗口按 `RecordingExcludeToolbar` 设置 `SetWindowDisplayAffinity`，避免被录进视频；无工具时保持点击穿透。
