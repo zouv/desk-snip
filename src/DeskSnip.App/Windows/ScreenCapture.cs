@@ -15,15 +15,16 @@ public interface IFrameSource : IDisposable
 public sealed class FrameGrabber : IFrameSource
 {
     private readonly PixelRect region;
+    private readonly bool fillAlpha;
     private IntPtr screen;
     private IntPtr memory;
     private IntPtr bitmap;
     private IntPtr previous;
     private IntPtr bits;
-    public FrameGrabber(PixelRect region)
+    public FrameGrabber(PixelRect region, bool fillAlpha = true)
     {
         if (region.IsEmpty || (long)region.Width * region.Height > 100_000_000) throw new ArgumentOutOfRangeException(nameof(region));
-        this.region = region;
+        this.region = region; this.fillAlpha = fillAlpha;
         try
         {
             screen = Native.GetDC(IntPtr.Zero);
@@ -44,15 +45,34 @@ public sealed class FrameGrabber : IFrameSource
             throw new Win32Exception(Marshal.GetLastWin32Error(), L.Get("桌面捕获失败。"));
         if (cursor) DrawCursor();
         Marshal.Copy(bits, destination, 0, destination.Length);
-        // GDI 的保留 alpha 字节不可靠，所有桌面像素设为不透明。
-        for (var i = 3; i < destination.Length; i += 4) destination[i] = 255;
+        // GDI 的保留 alpha 字节不可靠，需要透明通道时才填充；录屏编码不读 alpha 可跳过整帧扫描。
+        if (fillAlpha) for (var i = 3; i < destination.Length; i += 4) destination[i] = 255;
+    }
+    /// <summary>直接从 DIBSection 指针创建冻结的 Bgr32 图像，省去托管大数组分配、二次拷贝与全屏 alpha 填充。</summary>
+    internal BitmapSource CaptureBgr32(bool cursor)
+    {
+        if (bitmap == IntPtr.Zero) throw new ObjectDisposedException(nameof(FrameGrabber));
+        if (!Native.BitBlt(memory, 0, 0, region.Width, region.Height, screen, region.X, region.Y, 0x40cc0020))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), L.Get("桌面捕获失败。"));
+        if (cursor) DrawCursor();
+        var stride = checked(region.Width * 4);
+        var image = BitmapSource.Create(region.Width, region.Height, 96, 96, PixelFormats.Bgr32, null, bits, checked(stride * region.Height), stride);
+        image.Freeze(); return image;
+    }
+    internal BitmapSource CaptureCursorBgr32()
+    {
+        if (bitmap == IntPtr.Zero) throw new ObjectDisposedException(nameof(FrameGrabber));
+        DrawCursor();
+        var stride = checked(region.Width * 4);
+        var image = BitmapSource.Create(region.Width, region.Height, 96, 96, PixelFormats.Bgr32, null, bits, checked(stride * region.Height), stride);
+        image.Freeze(); return image;
     }
     internal void CopyCursorFrame(byte[] destination)
     {
         if (bitmap == IntPtr.Zero) throw new ObjectDisposedException(nameof(FrameGrabber));
         if (destination.Length != checked(region.Width * region.Height * 4)) throw new ArgumentException(TextCatalog.Get("帧尺寸不匹配。"));
         DrawCursor(); Marshal.Copy(bits, destination, 0, destination.Length);
-        for (var i = 3; i < destination.Length; i += 4) destination[i] = 255;
+        if (fillAlpha) for (var i = 3; i < destination.Length; i += 4) destination[i] = 255;
     }
     internal CursorSnapshot? CaptureCursor()
     {
@@ -145,27 +165,17 @@ internal static class ScreenCapture
     }
     internal static BitmapSource Capture(PixelRect region, bool cursor)
     {
-        using (var grabber = new FrameGrabber(region))
-        {
-            var buffer = new byte[checked(region.Width * region.Height * 4)];
-            grabber.Copy(buffer, cursor);
-            var image = BitmapSource.Create(region.Width, region.Height, 96, 96, PixelFormats.Bgra32, null, buffer, region.Width * 4);
-            image.Freeze(); return image;
-        }
+        using (var grabber = new FrameGrabber(region, fillAlpha: false))
+            return grabber.CaptureBgr32(cursor);
     }
     internal static CaptureScene CaptureScene(PixelRect region)
     {
-        using (var grabber = new FrameGrabber(region))
-        {
-            var buffer = new byte[checked(region.Width * region.Height * 4)]; grabber.Copy(buffer, false);
-            var clean = BitmapSource.Create(region.Width, region.Height, 96, 96, PixelFormats.Bgra32, null, buffer, region.Width * 4); clean.Freeze();
-            return new CaptureScene(region, clean, grabber.CaptureCursor());
-        }
+        using (var grabber = new FrameGrabber(region, fillAlpha: false))
+            return new CaptureScene(region, grabber.CaptureBgr32(false), grabber.CaptureCursor());
     }
     internal static BitmapSource CompositeCursor(BitmapSource image, PixelRect region, CursorSnapshot cursor)
     {
-        var width = image.PixelWidth; var height = image.PixelHeight; var stride = width * 4;
-        var buffer = new byte[checked(stride * height)]; image.CopyPixels(buffer, stride, 0);
+        var width = image.PixelWidth; var height = image.PixelHeight; var stride = checked(width * 4);
         var screen = Native.GetDC(IntPtr.Zero); var memory = Native.CreateCompatibleDC(screen); IntPtr bitmap = IntPtr.Zero, previous = IntPtr.Zero, bits = IntPtr.Zero;
         try
         {
@@ -173,10 +183,10 @@ internal static class ScreenCapture
             bitmap = Native.CreateDIBSection(screen, ref info, 0, out bits, IntPtr.Zero, 0);
             if (bitmap == IntPtr.Zero || bits == IntPtr.Zero) return image;
             previous = Native.SelectObject(memory, bitmap);
-            Marshal.Copy(buffer, 0, bits, buffer.Length);
+            var size = checked(stride * height);
+            image.CopyPixels(new System.Windows.Int32Rect(0, 0, width, height), bits, size, stride);
             Native.DrawIconEx(memory, cursor.X - region.X - cursor.HotspotX, cursor.Y - region.Y - cursor.HotspotY, cursor.Icon, 0, 0, 0, IntPtr.Zero, 3);
-            Marshal.Copy(bits, buffer, 0, buffer.Length);
-            var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, buffer, stride); result.Freeze(); return result;
+            var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, bits, size, stride); result.Freeze(); return result;
         }
         finally
         {
@@ -188,12 +198,10 @@ internal static class ScreenCapture
     }
     internal static (BitmapSource Image, BitmapSource WithCursor) CapturePair(PixelRect region)
     {
-        using (var grabber = new FrameGrabber(region))
+        using (var grabber = new FrameGrabber(region, fillAlpha: false))
         {
-            var buffer = new byte[checked(region.Width * region.Height * 4)]; grabber.Copy(buffer, false);
-            var clean = BitmapSource.Create(region.Width, region.Height, 96, 96, PixelFormats.Bgra32, null, buffer, region.Width * 4); clean.Freeze();
-            grabber.CopyCursorFrame(buffer);
-            var cursor = BitmapSource.Create(region.Width, region.Height, 96, 96, PixelFormats.Bgra32, null, buffer, region.Width * 4); cursor.Freeze();
+            var clean = grabber.CaptureBgr32(false);
+            var cursor = grabber.CaptureCursorBgr32();
             return (clean, cursor);
         }
     }

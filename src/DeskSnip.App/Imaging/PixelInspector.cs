@@ -14,7 +14,7 @@ internal sealed class PixelInspector
     internal PixelRect Bounds { get; }
     internal PixelInspector(BitmapSource image, PixelRect bounds)
     {
-        if (bounds.IsEmpty || image.PixelWidth != bounds.Width || image.PixelHeight != bounds.Height || image.Format != PixelFormats.Bgra32)
+        if (bounds.IsEmpty || image.PixelWidth != bounds.Width || image.PixelHeight != bounds.Height || (image.Format != PixelFormats.Bgra32 && image.Format != PixelFormats.Bgr32))
             throw new ArgumentException(TextCatalog.Get("冻结桌面图像需要匹配物理范围并使用 BGRA32 格式。"), nameof(image));
         Image = image; Bounds = bounds;
     }

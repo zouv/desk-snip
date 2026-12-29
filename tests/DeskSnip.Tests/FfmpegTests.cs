@@ -78,5 +78,27 @@ public sealed class FfmpegTests : IDisposable
         Assert.Equal("previous", File.ReadAllText(output)); var draft = RecordingJournal.List(root).Single(); Assert.NotEmpty(draft.Segments);
         var recovered = Path.Combine(root, "recovered.mp4"); var journal = RecordingJournal.Open(root, draft.Id); Ffmpeg.Join(journal, recovered, executable, CancellationToken.None); var info = Ffmpeg.Probe(recovered, executable); Assert.InRange(info.Duration, .3, 1);
     }
+    [Fact] public void MuxAudioOnlyCopiesVideoStreamAndSingleSegmentJoinSkipsFfmpeg()
+    {
+        var executable = Executable(); if (executable == null) return;
+        Directory.CreateDirectory(root);
+        var source = Path.Combine(root, "source.mp4");
+        Ffmpeg.Run(executable, new[] { "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10", "-t", "1", "-c:v", "libx264", source }, CancellationToken.None);
+        var audio = Path.Combine(root, "system.wav");
+        Ffmpeg.Run(executable, new[] { "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "1", audio }, CancellationToken.None);
+        var muxed = Path.Combine(root, "muxed.mp4");
+        Ffmpeg.MuxAudioOnly(source, muxed, executable, audio, null, 1, 1, 1, CancellationToken.None);
+        var muxInfo = Ffmpeg.Probe(muxed, executable);
+        Assert.Equal(64, muxInfo.Width); Assert.Equal(48, muxInfo.Height); Assert.True(muxInfo.Audio); Assert.InRange(muxInfo.Duration, .8, 1.3);
+
+        var journal = RecordingJournal.Create(root, 64, 48, 10);
+        var seg = journal.SegmentPath(0);
+        File.Copy(source, seg, true);
+        journal.AddSegment(seg, TimeSpan.FromSeconds(1).Ticks);
+        var joined = journal.FilePath("source.mp4");
+        Ffmpeg.Join(journal, joined, executable, CancellationToken.None, fastStart: false);
+        Assert.True(File.Exists(joined));
+        Assert.Equal(new FileInfo(seg).Length, new FileInfo(joined).Length);
+    }
     public void Dispose() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 }

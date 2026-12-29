@@ -51,7 +51,7 @@ internal sealed partial class CaptureWindow
             case "Close": CancelFromKey(); break;
             case "Detection": if (settings.ScreenshotUiDetection != "None") { elements = !elements; targetIndex = 0; UpdateHover(); Redraw(); } break;
             case "Cursor": cursorVisible = !cursorVisible; desktopImage.Source = SelectedDesktop; break;
-            case "Shortcuts": showShortcuts = !showShortcuts; FloatingTools.Configure(actions.Items, settings.ToolbarIconSize, showShortcuts); FloatingTools.Configure(recordActions.Items, settings.ToolbarIconSize, showShortcuts); FloatingTools.Configure(modes.Items, settings.ToolbarIconSize, showShortcuts); Redraw(); break;
+            case "Shortcuts": showShortcuts = !showShortcuts; if (actions != null) FloatingTools.Configure(actions.Items, settings.ToolbarIconSize, showShortcuts); if (recordActions != null) FloatingTools.Configure(recordActions.Items, settings.ToolbarIconSize, showShortcuts); FloatingTools.Configure(modes.Items, settings.ToolbarIconSize, showShortcuts); Redraw(); break;
             case "PreviousArea": case "NextArea": if (recent.Count > 0) { var index = Math.Max(0, Array.FindIndex(recent.ToArray(), r => r.Equals(Selection))); index = (index + (action == "PreviousArea" ? 1 : recent.Count - 1)) % recent.Count; SetSelection(recent[index]); } break;
             case "SelectAll": var monitor = ScreenCapture.MonitorBounds(cursor).Intersect(bounds); SetSelection(Selection.Equals(monitor) ? bounds : monitor); break;
             case "CopyColor": CopySample(false); break; case "CopyCoordinates": CopySample(true); break;

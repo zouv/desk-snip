@@ -18,7 +18,7 @@ internal static class CaptureTargetReader
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] private static extern int GetCloaked(IntPtr window, int attribute, out int value, int size);
     internal static IReadOnlyList<CaptureTarget> Snapshot(PixelRect desktop)
     {
-        var result = new List<CaptureTarget>(); var own = (uint)Process.GetCurrentProcess().Id;
+        var result = new List<CaptureTarget>(); var occluders = new List<PixelRect>(); var own = (uint)Process.GetCurrentProcess().Id;
         EnumWindows((window, _) =>
         {
             if (result.Count >= 5000) return false;
@@ -27,7 +27,16 @@ internal static class CaptureTargetReader
             if (DwmGetWindowAttribute(window, 9, out var rect, Marshal.SizeOf<Native.Rect>()) < 0 && !Native.GetWindowRect(window, out rect)) return true;
             if (rect.Right <= rect.Left || rect.Bottom <= rect.Top) return true;
             var bounds = new PixelRect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top).Intersect(desktop);
-            if (bounds.IsEmpty) return true; var group = window.ToInt64().ToString(); result.Add(new CaptureTarget(group, bounds, 0));
+            if (bounds.IsEmpty) return true;
+            var occluded = false;
+            for (var i = 0; i < occluders.Count; i++)
+            {
+                var front = occluders[i];
+                if (front.X <= bounds.X && front.Y <= bounds.Y && front.Right >= bounds.Right && front.Bottom >= bounds.Bottom) { occluded = true; break; }
+            }
+            var group = window.ToInt64().ToString(); result.Add(new CaptureTarget(group, bounds, 0));
+            if (occluded) return true;
+            occluders.Add(bounds);
             EnumChildWindows(window, (child, __) =>
             {
                 if (result.Count >= 5000) return false;

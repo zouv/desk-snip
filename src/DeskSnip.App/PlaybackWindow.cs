@@ -14,6 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using DeskSnip.App.Imaging;
 using DeskSnip.App.Recording;
 using DeskSnip.App.Windows;
 using DeskSnip.Core;
@@ -63,7 +64,7 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
     private Task? export;
     private Task? copyTask;
     private string? previewFile;
-    private GifBitmapDecoder? gif;
+    private BitmapSource[]? gifFrames;
     private Image? gifImage;
     private readonly Image firstFrame = new Image { Stretch = Stretch.Uniform, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private bool firstFrameDismissed;
@@ -79,13 +80,32 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
     private readonly Action? discardPending;
     private readonly bool sourceRequiresExport;
     private readonly Action? restartRecording;
+    private readonly int sourceFps;
+    private readonly double initialQuality;
+    private readonly int initialEncoder;
     private bool restartRequested;
+    private bool probeDone;
+    private bool userEdited;
+    private Task<string?>? prewarmTask;
+    private string? prewarmFormat;
+    private string? prewarmedCopyPath;
+    private bool prewarmedCopyClaimed;
+    private CancellationTokenSource? prewarmCancellation;
     internal PlaybackWindow(string path, string kind, string configured = "", RecordingJournal? journal = null, bool closeAfterExport = false, Action<string>? outputSaved = null, PixelRect inlineRegion = default, string? outputDirectory = null,
-        bool pending = false, string? defaultSaveFormat = null, Action? discardPending = null, bool sourceRequiresExport = false, AppSettings? settings = null, Action? restartRecording = null)
+        bool pending = false, string? defaultSaveFormat = null, Action? discardPending = null, bool sourceRequiresExport = false, AppSettings? settings = null, Action? restartRecording = null,
+        MediaInfo? initialInfo = null, BitmapSource? initialFirstFrame = null, int sourceFps = 0)
     {
         this.closeAfterExport = closeAfterExport; this.outputSaved = outputSaved; this.inlineRegion = inlineRegion;
         this.path = path; this.configured = configured; this.journal = journal; saveDirectory = outputDirectory ?? ""; this.kind = kind;
         this.pending = pending; this.defaultSaveFormat = defaultSaveFormat ?? kind; this.discardPending = discardPending; this.sourceRequiresExport = sourceRequiresExport; this.restartRecording = restartRecording;
+        this.sourceFps = sourceFps > 0 ? sourceFps : (initialInfo?.Fps > 0 ? initialInfo.Fps : 0);
+        if (settings != null)
+        {
+            quality.Value = Math.Max(1, Math.Min(100, settings.VideoQuality));
+            encoder.SelectedIndex = Math.Max(0, Math.Min(encoder.Items.Count - 1, (int)settings.VideoEncoder));
+        }
+        initialQuality = quality.Value;
+        initialEncoder = encoder.SelectedIndex;
         Title = L.Get("DeskSnip · 回放与剪辑"); Width = 1020; Height = 780; MinWidth = 820; MinHeight = 560; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         if (!inlineRegion.IsEmpty)
         {
@@ -106,25 +126,44 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
             Content = outer;
             BuildInlineUi(outer, content, settings);
         }
+        if (initialInfo != null) SetInfo(initialInfo);
         if (kind == "GIF")
         {
-            using (var stream = File.OpenRead(path)) gif = new GifBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-            gifTimes = new double[gif.Frames.Count + 1];
-            for (var i = 0; i < gif.Frames.Count; i++)
-            {
-                var metadata = gif.Frames[i].Metadata as BitmapMetadata; object? delay = null;
-                try { delay = metadata?.GetQuery("/grctlext/Delay"); } catch (NotSupportedException) { }
-                gifTimes[i + 1] = gifTimes[i] + Math.Max(.01, delay is ushort value ? value / 100d : .1);
-            }
-            gifImage = new Image { Source = gif.Frames[0] }; content.Children.Add(gifImage); player.Visibility = Visibility.Collapsed;
+            gifImage = new Image(); content.Children.Add(gifImage); player.Visibility = Visibility.Collapsed;
+            if (initialFirstFrame != null) gifImage.Source = initialFirstFrame;
         }
-        if (!inlineRegion.IsEmpty && kind != "GIF") _ = LoadFirstFrameAsync();
+        else if (!inlineRegion.IsEmpty)
+        {
+            if (initialFirstFrame != null) { firstFrame.Source = initialFirstFrame; firstFrame.Visibility = Visibility.Visible; }
+            else _ = LoadFirstFrameAsync();
+        }
+        start.TextChanged += (_, _) => { if (probeDone || initialInfo != null) userEdited = true; };
+        end.TextChanged += (_, _) => { if (probeDone || initialInfo != null) userEdited = true; };
+        foreach (var field in crop) field.TextChanged += (_, _) => { if (probeDone || initialInfo != null) userEdited = true; };
         player.MediaOpened += (_, _) =>
         {
-            if (info == null && player.NaturalDuration.HasTimeSpan) SetInfo(new MediaInfo { Width = player.NaturalVideoWidth, Height = player.NaturalVideoHeight, Duration = player.NaturalDuration.TimeSpan.TotalSeconds });
+            if (player.NaturalDuration.HasTimeSpan)
+            {
+                var naturalDuration = player.NaturalDuration.TimeSpan.TotalSeconds;
+                if (info == null) SetInfo(new MediaInfo { Width = player.NaturalVideoWidth, Height = player.NaturalVideoHeight, Duration = naturalDuration, Fps = this.sourceFps });
+                else if (!userEdited && naturalDuration > 0 && Math.Abs(info.Duration - naturalDuration) > .05)
+                {
+                    info.Duration = naturalDuration;
+                    ApplyInfoToUi(info);
+                }
+            }
             if (!inlineRegion.IsEmpty && !firstFrameDismissed && !playing) PrepareFirstFrame();
         };
-        player.MediaEnded += (_, _) => { playing = false; UpdatePlayButton(); };
+        player.MediaEnded += (_, _) =>
+        {
+            if (!inlineRegion.IsEmpty && playing && !seekDragging && !closeRequested)
+            {
+                Position(0);
+                Play();
+                return;
+            }
+            playing = false; UpdatePlayButton();
+        };
         player.MediaFailed += (_, _) => { playing = false; UpdatePlayButton(); status.Text = L.Get("系统播放器无法解码，仍可尝试通过 FFmpeg 导出。"); };
         seek.ValueChanged += (_, _) => { if (!updatingSeek) Position(seek.Value); };
         speed.SelectionChanged += (_, _) => { var rate = SpeedValue; player.SpeedRatio = systemPlayer.SpeedRatio = microphonePlayer.SpeedRatio = rate; };
@@ -139,16 +178,17 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
         }
         timer.Tick += (_, _) =>
         {
-            if (gif != null && playing) { gifPosition += .1 * SpeedValue; if (gifPosition >= gifTimes.Last()) gifPosition = 0; SetGifFrame(); }
+            if (gifFrames != null && playing) { gifPosition += .1 * SpeedValue; if (gifPosition >= gifTimes.Last()) gifPosition = 0; SetGifFrame(); }
             if (!seekDragging) { updatingSeek = true; seek.Value = CurrentPosition(); updatingSeek = false; }
             if (!inlineRegion.IsEmpty) { time.Text = Clock(CurrentPosition()); status.ToolTip = status.Text; }
         }; timer.Start();
         Closing += (_, e) => { if (closed) return; e.Cancel = true; _ = CloseSafelyAsync(); };
         Closed += (_, _) =>
         {
-            timer.Stop(); player.Close(); systemPlayer.Close(); microphonePlayer.Close(); lifetime.Dispose();
+            timer.Stop(); player.Close(); systemPlayer.Close(); microphonePlayer.Close(); prewarmCancellation?.Dispose(); lifetime.Dispose();
             if (advancedPopup != null) advancedPopup.IsOpen = false;
             if (previewFile != null && File.Exists(previewFile)) { try { File.Delete(previewFile); } catch (IOException) { } }
+            if (!prewarmedCopyClaimed && prewarmedCopyPath != null && File.Exists(prewarmedCopyPath)) { try { File.Delete(prewarmedCopyPath); } catch (IOException) { } }
             if (pending) { try { discardPending?.Invoke(); } catch (Exception) { } }
         };
     }
@@ -291,32 +331,113 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
     private static TextBox Input(string value) => new TextBox { Text = value, Width = 70, Margin = new Thickness(4), Padding = new Thickness(4), VerticalContentAlignment = VerticalAlignment.Center };
     private async Task Load(string kind)
     {
-        try { var media = await Task.Run(() => Ffmpeg.Probe(path, configured, lifetime.Token)); if (closeRequested) return; SetInfo(media); }
-        catch (OperationCanceledException) { return; }
-        catch (Exception) { if (gif != null) SetInfo(new MediaInfo { Width = gif.Frames[0].PixelWidth, Height = gif.Frames[0].PixelHeight, Duration = gifTimes.Last() }); status.Text = L.Get("剪辑导出需要 FFmpeg；基础回放可继续使用。"); }
         if (closeRequested) return;
+        if (kind == "GIF")
+        {
+            try
+            {
+                var decoded = await Task.Run(() => DecodeGif(path, lifetime.Token));
+                if (closeRequested || decoded == null) return;
+                gifFrames = decoded.Value.Frames; gifTimes = decoded.Value.Times;
+                if (gifImage != null && gifFrames.Length > 0) gifImage.Source = gifFrames[0];
+                SetInfo(new MediaInfo { Width = gifFrames[0].PixelWidth, Height = gifFrames[0].PixelHeight, Duration = gifTimes.Last(), Fps = sourceFps > 0 ? sourceFps : 10 });
+                probeDone = true;
+                FinishPlaybackLoad();
+                StartQuickCopyPrewarm();
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception) { status.Text = L.Get("GIF 预览加载失败，仍可尝试保存或复制。"); }
+            return;
+        }
         if (kind == "WebP")
         {
-            if (info == null) return;
+            try { var media = await Task.Run(() => Ffmpeg.Probe(path, configured, lifetime.Token)); if (closeRequested) return; SetInfo(media); probeDone = true; }
+            catch (OperationCanceledException) { return; }
+            catch (Exception) { status.Text = L.Get("剪辑导出需要 FFmpeg；基础回放可继续使用。"); return; }
+            if (closeRequested || info == null) return;
             previewFile = TemporaryFiles.NewPath("preview", ".mp4");
             var options = FullOptions();
             try { await Task.Run(() => Ffmpeg.Export(path, previewFile, options, configured, null, null, lifetime.Token)); if (closeRequested) return; player.Source = new Uri(previewFile); }
             catch (OperationCanceledException) { return; }
             catch (Exception) { status.Text = L.Get("WebP 预览未完成，原文件保留。"); return; }
+            AttachSeparateAudio();
+            FinishPlaybackLoad();
+            StartQuickCopyPrewarm();
+            return;
         }
-        else if (gif == null) player.Source = new Uri(path);
-        if (journal != null)
-        {
-            var draft = journal.Snapshot;
-            if (!string.IsNullOrEmpty(draft.SystemAudio) && File.Exists(journal.FilePath(draft.SystemAudio))) systemPlayer.Source = new Uri(journal.FilePath(draft.SystemAudio));
-            if (!string.IsNullOrEmpty(draft.MicrophoneAudio) && File.Exists(journal.FilePath(draft.MicrophoneAudio))) microphonePlayer.Source = new Uri(journal.FilePath(draft.MicrophoneAudio));
-            if (systemPlayer.Source != null || microphonePlayer.Source != null) player.IsMuted = true;
-        }
+        // MP4 等可直接播放的媒体：立刻挂 Source 并自动开播，不等待外部 ffprobe 进程阻塞首帧播放。
+        player.Source = new Uri(path);
+        AttachSeparateAudio();
         FinishPlaybackLoad();
+        StartQuickCopyPrewarm();
+        await ProbeInBackgroundAsync();
     }
-    private void FinishPlaybackLoad() { if (inlineRegion.IsEmpty || playing) Play(); else UpdatePlayButton(); }
-    private void SetInfo(MediaInfo media) { info = media; seek.Maximum = media.Duration; end.Text = media.Duration.ToString("0.###", CultureInfo.InvariantCulture); crop[2].Text = media.Width.ToString(); crop[3].Text = media.Height.ToString(); status.Text = L.Format("{0} × {1} · {2:0.0} 秒；设置导出范围、倍速、裁剪及音量。",media.Width,media.Height,media.Duration); if (!inlineRegion.IsEmpty) PositionOverlay(); }
-    private double CurrentPosition() => gif != null ? gifPosition : player.Position.TotalSeconds;
+    private void AttachSeparateAudio()
+    {
+        if (journal == null) return;
+        var draft = journal.Snapshot;
+        if (!string.IsNullOrEmpty(draft.SystemAudio) && File.Exists(journal.FilePath(draft.SystemAudio))) systemPlayer.Source = new Uri(journal.FilePath(draft.SystemAudio));
+        if (!string.IsNullOrEmpty(draft.MicrophoneAudio) && File.Exists(journal.FilePath(draft.MicrophoneAudio))) microphonePlayer.Source = new Uri(journal.FilePath(draft.MicrophoneAudio));
+        if (systemPlayer.Source != null || microphonePlayer.Source != null) player.IsMuted = true;
+    }
+    private async Task ProbeInBackgroundAsync()
+    {
+        try
+        {
+            var media = await Task.Run(() => Ffmpeg.Probe(path, configured, lifetime.Token));
+            if (closeRequested) return;
+            probeDone = true;
+            if (!userEdited) SetInfo(media);
+            else if (info == null) info = media;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            probeDone = true;
+            if (!closeRequested && info == null) status.Text = L.Get("剪辑导出需要 FFmpeg；基础回放可继续使用。");
+        }
+    }
+    private static (BitmapSource[] Frames, double[] Times)? DecodeGif(string file, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!File.Exists(file)) return null;
+        using (var stream = File.OpenRead(file))
+        {
+            var decoder = new GifBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            var count = decoder.Frames.Count;
+            if (count == 0) return null;
+            var frames = new BitmapSource[count];
+            var times = new double[count + 1];
+            for (var i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var frame = decoder.Frames[i];
+                var metadata = frame.Metadata as BitmapMetadata; object? delay = null;
+                try { delay = metadata?.GetQuery("/grctlext/Delay"); } catch (NotSupportedException) { }
+                times[i + 1] = times[i] + Math.Max(.01, delay is ushort value ? value / 100d : .1);
+                frames[i] = ImageFiles.Normalize(frame);
+            }
+            return (frames, times);
+        }
+    }
+    private void FinishPlaybackLoad() => Play();
+    private void SetInfo(MediaInfo media)
+    {
+        info = media;
+        var previousEdited = userEdited;
+        ApplyInfoToUi(media);
+        userEdited = previousEdited;
+    }
+    private void ApplyInfoToUi(MediaInfo media)
+    {
+        seek.Maximum = Math.Max(.01, media.Duration);
+        end.Text = media.Duration.ToString("0.###", CultureInfo.InvariantCulture);
+        crop[2].Text = media.Width.ToString();
+        crop[3].Text = media.Height.ToString();
+        status.Text = L.Format("{0} × {1} · {2:0.0} 秒；设置导出范围、倍速、裁剪及音量。", media.Width, media.Height, media.Duration);
+        if (!inlineRegion.IsEmpty) PositionOverlay();
+    }
+    private double CurrentPosition() => gifFrames != null ? gifPosition : player.Position.TotalSeconds;
     private double SpeedValue => speed.SelectedItem is string value && double.TryParse(value.TrimEnd('X'), NumberStyles.Float, CultureInfo.InvariantCulture, out var rate) ? rate : 1;
     private static string Clock(double seconds)
     {
@@ -344,7 +465,7 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
     private void Position(double seconds)
     {
         firstFrameDismissed = true; firstFrame.Visibility = Visibility.Collapsed; player.Visibility = Visibility.Visible;
-        if (gif != null) { gifPosition = seconds; SetGifFrame(); return; }
+        if (gifFrames != null) { gifPosition = seconds; SetGifFrame(); return; }
         if (player.Source != null) player.Position = TimeSpan.FromSeconds(seconds);
         if (systemPlayer.Source != null) systemPlayer.Position = TimeSpan.FromSeconds(seconds);
         if (microphonePlayer.Source != null) microphonePlayer.Position = TimeSpan.FromSeconds(seconds);
@@ -364,7 +485,7 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
         try { player.IsMuted = true; player.Play(); player.Pause(); }
         finally { player.IsMuted = muted; }
     }
-    private void SetGifFrame() { if (gif == null || gifImage == null) return; var index = Array.FindLastIndex(gifTimes, t => t <= gifPosition); gifImage.Source = gif.Frames[Math.Max(0, Math.Min(gif.Frames.Count - 1, index))]; }
+    private void SetGifFrame() { if (gifFrames == null || gifImage == null || gifFrames.Length == 0) return; var index = Array.FindLastIndex(gifTimes, t => t <= gifPosition); gifImage.Source = gifFrames[Math.Max(0, Math.Min(gifFrames.Length - 1, index))]; }
     private void BeginSeek(double x)
     {
         if (seekDragging) return;
@@ -394,12 +515,26 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
     private void Play()
     {
         playing = true;
-        if (player.Source == null && gif == null) { UpdatePlayButton(); return; }
+        if (player.Source == null && gifFrames == null) { UpdatePlayButton(); return; }
         firstFrameDismissed = true; firstFrame.Visibility = Visibility.Collapsed; player.Visibility = Visibility.Visible;
         player.Play(); if (systemPlayer.Source != null) systemPlayer.Play(); if (microphonePlayer.Source != null) microphonePlayer.Play(); UpdatePlayButton();
     }
     private void Toggle() { if (!playing) Play(); else { playing = false; player.Pause(); systemPlayer.Pause(); microphonePlayer.Pause(); UpdatePlayButton(); } }
-    private VideoEditOptions FullOptions() => new VideoEditOptions { EndSeconds = info!.Duration, Crop = new PixelRect(0, 0, info.Width, info.Height), Quality = 80, FramesPerSecond = 24 };
+    private int PreferredMp4Fps => sourceFps > 0 ? sourceFps : (info?.Fps > 0 ? info.Fps : 24);
+    private VideoEditOptions FullOptions() => new VideoEditOptions { EndSeconds = info!.Duration, Crop = new PixelRect(0, 0, info.Width, info.Height), Quality = (int)initialQuality, FramesPerSecond = PreferredMp4Fps };
+    private bool HasSeparateAudio
+    {
+        get
+        {
+            if (journal == null) return false;
+            var draft = journal.Snapshot;
+            return (!string.IsNullOrEmpty(draft.SystemAudio) && File.Exists(journal.FilePath(draft.SystemAudio)))
+                || (!string.IsNullOrEmpty(draft.MicrophoneAudio) && File.Exists(journal.FilePath(draft.MicrophoneAudio)));
+        }
+    }
+    private string MediaSourcePath => journal != null && File.Exists(journal.FilePath("source.mp4")) ? journal.FilePath("source.mp4") : path;
+    private bool CanDirectCopySource(string format) => format == kind && SpeedValue == 1 && NoEdits() && (!sourceRequiresExport || !HasSeparateAudio);
+    private bool CanFastMuxAudio(string format) => format == "MP4" && kind == "MP4" && HasSeparateAudio && SpeedValue == 1 && NoVideoEdits();
     private async Task Export(string format)
     {
         if (export != null || copyTask != null || info == null || closeRequested) return;
@@ -416,9 +551,9 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
             double Parse(TextBox input) => double.TryParse(input.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : throw new ArgumentException(L.Get("时间与裁剪请输入有效数字。"));
             var rectangle = crop.Select(field => { var value = Parse(field); if (value != Math.Truncate(value) || value < 0 || value > 100000) throw new ArgumentException(L.Get("裁剪请输入非负整数像素。")); return (int)value; }).ToArray();
             var options = new VideoEditOptions { StartSeconds = Parse(start), EndSeconds = Parse(end), Speed = SpeedValue, Crop = new PixelRect(rectangle[0], rectangle[1], rectangle[2], rectangle[3]),
-                Quality = (int)quality.Value, Encoder = (VideoEncoder)encoder.SelectedIndex, FramesPerSecond = format == "MP4" ? 24 : 10, SystemVolume = systemVolume.Value, MicrophoneVolume = microphoneVolume.Value };
+                Quality = (int)quality.Value, Encoder = (VideoEncoder)encoder.SelectedIndex, FramesPerSecond = format == "MP4" ? PreferredMp4Fps : 10, SystemVolume = systemVolume.Value, MicrophoneVolume = microphoneVolume.Value };
             options.Validate(info.Duration, info.Width, info.Height);
-            var source = journal != null && File.Exists(journal.FilePath("source.mp4")) ? journal.FilePath("source.mp4") : path;
+            var source = MediaSourcePath;
             var system = journal?.Snapshot.SystemAudio; var mic = journal?.Snapshot.MicrophoneAudio;
             if (!copyMode) BeginTransfer(L.Get("正在准备导出…"), indeterminate: true);
             cancellation = new CancellationTokenSource(); var token = cancellation.Token;
@@ -441,6 +576,40 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
         catch (Exception error) { if (!closeRequested) Ui.Error(this, error, L.Get("剪辑导出")); return false; }
         finally { export = null; cancellation?.Dispose(); cancellation = null; if (!copyMode) EndTransfer(); }
     }
+    private async Task<bool> FastMuxTo(string destination, bool notify, string? progressFormat = null, bool fastStart = false)
+    {
+        if (export != null || closeRequested) return false;
+        var copyMode = copyTask != null;
+        try
+        {
+            var source = MediaSourcePath;
+            var system = journal?.Snapshot.SystemAudio; var mic = journal?.Snapshot.MicrophoneAudio;
+            var sysVol = systemVolume.Value; var micVol = microphoneVolume.Value;
+            var duration = info?.Duration ?? 0;
+            if (!copyMode) BeginTransfer(L.Get("正在准备导出…"), indeterminate: true);
+            cancellation = new CancellationTokenSource(); var token = cancellation.Token;
+            var lastPercent = -1;
+            var progress = new Progress<double>(percent => { if (!closed) ReportTransfer(percent, progressFormat ?? "正在导出 {0:0}%…"); });
+            export = Task.Run(() => Ffmpeg.MuxAudioOnly(source, destination, configured,
+                string.IsNullOrEmpty(system) ? null : journal!.FilePath(system!),
+                string.IsNullOrEmpty(mic) ? null : journal!.FilePath(mic!),
+                sysVol, micVol, duration, token, value =>
+                {
+                    var whole = (int)Math.Max(0, Math.Min(100, value));
+                    if (whole == lastPercent) return;
+                    lastPercent = whole;
+                    ((IProgress<double>)progress).Report(whole);
+                }, fastStart: fastStart));
+            await export;
+            if (notify) { outputSaved?.Invoke(destination); }
+            if (!closeRequested) { if (!copyMode) status.Text = L.Get("录制已保存。"); if (notify && closeAfterExport) _ = Dispatcher.BeginInvoke(new Action(() => { _ = CloseSafelyAsync(); })); }
+            return true;
+        }
+        catch (OperationCanceledException) { status.Text = L.Get(copyMode ? "已取消复制。" : "已取消导出，原文件和素材保留。"); return false; }
+        catch (InvalidOperationException error) { status.Text = error.Message; return false; }
+        catch (Exception error) { if (!closeRequested) Ui.Error(this, error, L.Get("保存录屏")); return false; }
+        finally { export = null; cancellation?.Dispose(); cancellation = null; if (!copyMode) EndTransfer(); }
+    }
     private async Task SaveRecording()
     {
         if (export != null || copyTask != null || closeRequested) return;
@@ -448,11 +617,12 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
         using var dialog = new System.Windows.Forms.FolderBrowserDialog { Description = L.Get("选择保存录屏的文件夹"), ShowNewFolderButton = true, SelectedPath = InitialSaveDirectory() };
         if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
         var destination = UniqueRecordingPath(dialog.SelectedPath, format);
-        if (format == kind && !sourceRequiresExport && SpeedValue == 1 && NoEdits())
+        if (CanDirectCopySource(format))
         {
             try
             {
-                File.Copy(path, destination, false);
+                var source = MediaSourcePath;
+                if (!TemporaryFiles.TryHardLink(source, destination)) File.Copy(source, destination, false);
                 outputSaved?.Invoke(destination);
                 status.Text = L.Get("录制已保存。");
                 if (closeAfterExport) _ = CloseSafelyAsync();
@@ -460,17 +630,24 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
             catch (Exception error) { Ui.Error(this, error, L.Get("保存录屏")); }
             return;
         }
+        if (CanFastMuxAudio(format))
+        {
+            await FastMuxTo(destination, notify: true, fastStart: true);
+            return;
+        }
         await ExportTo(format, destination);
     }
-    private bool NoEdits()
+    private bool NoVideoEdits()
     {
+        if (!userEdited && info == null) return Math.Abs(quality.Value - initialQuality) < .001 && encoder.SelectedIndex == initialEncoder;
         if (info == null) return false;
         double Parse(TextBox input, double fallback) => double.TryParse(input.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : fallback;
         var rectangle = crop.Select(field => Parse(field, -1)).ToArray();
-        return Parse(start, -1) == 0 && Math.Abs(Parse(end, -1) - info.Duration) < .01 &&
+        return Parse(start, -1) == 0 && Math.Abs(Parse(end, -1) - info.Duration) < .05 &&
             rectangle[0] == 0 && rectangle[1] == 0 && rectangle[2] == info.Width && rectangle[3] == info.Height &&
-            systemVolume.Value == 1 && microphoneVolume.Value == 1 && quality.Value == 80 && encoder.SelectedIndex == 0;
+            Math.Abs(quality.Value - initialQuality) < .001 && encoder.SelectedIndex == initialEncoder;
     }
+    private bool NoEdits() => NoVideoEdits() && Math.Abs(systemVolume.Value - 1) < .001 && Math.Abs(microphoneVolume.Value - 1) < .001;
     private string InitialSaveDirectory()
     {
         if (!string.IsNullOrEmpty(saveDirectory) && Directory.Exists(saveDirectory)) return saveDirectory;
@@ -487,16 +664,63 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
     public Task CloseSafelyAsync()
     {
         if (closeTask != null) return closeTask;
-        closeRequested = true; lifetime.Cancel(); cancellation?.Cancel(); status.Text = L.Get("正在停止预览和导出，原文件保留…"); closeTask = CloseCore(); return closeTask;
+        closeRequested = true; lifetime.Cancel(); cancellation?.Cancel(); prewarmCancellation?.Cancel(); status.Text = L.Get("正在停止预览和导出，原文件保留…"); closeTask = CloseCore(); return closeTask;
     }
     private async Task CloseCore()
     {
         await Task.Yield();
         if (loading != null) { try { await loading; } catch (Exception) { } }
+        if (prewarmTask != null) { try { await prewarmTask; } catch (Exception) { } }
         if (copyTask != null) { try { await copyTask; } catch (Exception) { } }
         if (export != null) { try { await export; } catch (Exception) { } }
         closed = true; Close();
         if (restartRequested) { restartRequested = false; restartRecording?.Invoke(); }
+    }
+    /// <summary>刚录完进入待确认预览时，在后台零开销预备默认格式的即粘即用文件；用户点击复制即可毫秒级落剪贴板并完成粘贴。</summary>
+    private void StartQuickCopyPrewarm()
+    {
+        if (!pending || closeRequested || prewarmTask != null) return;
+        var format = saveFormat.SelectedItem as string ?? defaultSaveFormat;
+        var source = MediaSourcePath;
+        if (!File.Exists(source)) return;
+        var direct = CanDirectCopySource(format);
+        var fastMux = !direct && CanFastMuxAudio(format);
+        if (!direct && !fastMux) return;
+        prewarmFormat = format;
+        prewarmCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var token = prewarmCancellation.Token;
+        var system = journal?.Snapshot.SystemAudio; var mic = journal?.Snapshot.MicrophoneAudio;
+        var systemPath = string.IsNullOrEmpty(system) ? null : journal!.FilePath(system!);
+        var micPath = string.IsNullOrEmpty(mic) ? null : journal!.FilePath(mic!);
+        var duration = info?.Duration ?? 0;
+        var temp = TemporaryFiles.NewPath("recording", "." + format.ToLowerInvariant());
+        prewarmTask = Task.Run<string?>(() =>
+        {
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (direct)
+                {
+                    if (!TemporaryFiles.TryHardLink(source, temp)) File.Copy(source, temp, true);
+                }
+                else
+                {
+                    Ffmpeg.MuxAudioOnly(source, temp, configured, systemPath, micPath, 1, 1, duration, token, fastStart: false);
+                }
+                if (token.IsCancellationRequested || !File.Exists(temp))
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+                    return null;
+                }
+                prewarmedCopyPath = temp;
+                return temp;
+            }
+            catch (Exception)
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+                return null;
+            }
+        });
     }
     private void BeginTransfer(string message, bool indeterminate = true, double percent = 0)
     {
@@ -548,18 +772,48 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
             return;
         }
         var format = saveFormat.SelectedItem as string ?? defaultSaveFormat;
+        // 优先命中后台已预备好的成品：零拷贝、零重编码、毫秒级写入剪贴板。
+        if (prewarmTask != null && string.Equals(prewarmFormat, format, StringComparison.OrdinalIgnoreCase) && SpeedValue == 1 && NoEdits())
+        {
+            string? ready = null;
+            if (prewarmTask.IsCompleted) ready = await prewarmTask;
+            else
+            {
+                BeginTransfer(L.Get("正在准备复制…"), indeterminate: true);
+                ready = await prewarmTask;
+            }
+            if (!closeRequested && !string.IsNullOrEmpty(ready) && File.Exists(ready))
+            {
+                prewarmedCopyClaimed = true;
+                await SetClipboardFileAsync(ready!);
+                return;
+            }
+        }
         var temp = TemporaryFiles.NewPath("recording", "." + format.ToLowerInvariant());
         var prepared = false;
         try
         {
-            BeginTransfer(L.Get("正在准备复制…"), indeterminate: true);
-            if (format == kind && !sourceRequiresExport && SpeedValue == 1 && NoEdits())
+            var source = MediaSourcePath;
+            if (CanDirectCopySource(format))
             {
-                ReportTransfer(0, "正在复制 {0:0}%…");
-                var progress = new Progress<double>(percent => ReportTransfer(percent, "正在复制 {0:0}%…"));
-                await CopyFileWithProgressAsync(path, temp, lifetime.Token, progress);
+                if (!TemporaryFiles.TryHardLink(source, temp))
+                {
+                    BeginTransfer(L.Get("正在准备复制…"), indeterminate: true);
+                    ReportTransfer(0, "正在复制 {0:0}%…");
+                    var progress = new Progress<double>(percent => ReportTransfer(percent, "正在复制 {0:0}%…"));
+                    await CopyFileWithProgressAsync(source, temp, lifetime.Token, progress);
+                }
             }
-            else if (!await ExportTo(format, temp, notify: false, progressFormat: "正在复制 {0:0}%…")) return;
+            else if (CanFastMuxAudio(format))
+            {
+                BeginTransfer(L.Get("正在准备复制…"), indeterminate: true);
+                if (!await FastMuxTo(temp, notify: false, progressFormat: "正在复制 {0:0}%…", fastStart: false)) return;
+            }
+            else
+            {
+                BeginTransfer(L.Get("正在准备复制…"), indeterminate: true);
+                if (!await ExportTo(format, temp, notify: false, progressFormat: "正在复制 {0:0}%…")) return;
+            }
             if (!File.Exists(temp) || closeRequested) return;
             prepared = true;
             await SetClipboardFileAsync(temp);
@@ -571,17 +825,7 @@ internal sealed class PlaybackWindow : ProductWindow, IBackgroundWindow
     }
     private async Task SetClipboardFileAsync(string file)
     {
-        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _ = completion.Task.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
-        var thread = new Thread(() =>
-        {
-            try { ClipboardRetry.SetFileDropList(new StringCollection { file }); completion.TrySetResult(true); }
-            catch (Exception error) { completion.TrySetException(error); }
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        if (await Task.WhenAny(completion.Task, Task.Delay(5000)) != completion.Task) throw new TimeoutException();
-        await completion.Task;
+        await Task.Run(() => ClipboardRetry.SetFileDropList(new StringCollection { file }));
         void Apply() => status.Text = L.Get("录制文件已复制，可粘贴到文件夹或支持文件的应用。");
         if (Dispatcher.CheckAccess()) Apply();
         else await Dispatcher.InvokeAsync(Apply);

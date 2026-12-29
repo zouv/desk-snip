@@ -1,8 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using DeskSnip.App.Windows;
 using DeskSnip.Core;
 
@@ -10,6 +13,9 @@ namespace DeskSnip.App.Recording;
 
 internal sealed class RecordingSession
 {
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint period);
+    [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint period);
+    private const int EnhancedSegmentSeconds = 10;
     private readonly object gate = new object();
     private readonly Stopwatch clock = new Stopwatch();
     private readonly RecordingTimeline timeline = new RecordingTimeline();
@@ -24,7 +30,9 @@ internal sealed class RecordingSession
     internal int FramesPerSecond { get; }
     internal bool SystemAudioEnabled => options?.SystemAudio == true;
     internal bool MicrophoneEnabled => options?.Microphone == true;
+    internal bool HasAudioTracks => SystemAudioEnabled || MicrophoneEnabled;
     internal bool CursorIncluded => cursor;
+    internal BitmapSource? FirstFrame { get; private set; }
     private readonly bool cursor;
     private readonly Func<PixelRect, IFrameSource> sourceFactory;
     private readonly RecordingOptions? options;
@@ -45,9 +53,16 @@ internal sealed class RecordingSession
         if (!string.Equals(System.IO.Path.GetExtension(Path), "." + format, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException(L.Get("保存文件的扩展名需要与录制格式一致。"));
         FramesPerSecond = format == "GIF" ? Math.Min(15, fps) : fps; this.cursor = cursor;
-        this.sourceFactory = sourceFactory ?? (r => new FrameGrabber(r));
+        this.sourceFactory = sourceFactory ?? (r => new FrameGrabber(r, fillAlpha: false));
         if (Region.Width < 2 || Region.Height < 2) throw new ArgumentException(L.Get("录制区域至少需要 2 × 2 像素。"));
         if (format == "GIF" && (long)region.Width * region.Height > 2_073_600) throw new ArgumentException(L.Get("GIF 选区请保持在 207 万像素以内；较大区域可以录制 MP4。"));
+    }
+    private void CaptureFirstFrame(byte[] pixels)
+    {
+        if (FirstFrame != null) return;
+        var image = BitmapSource.Create(Region.Width, Region.Height, 96, 96, PixelFormats.Bgr32, null, pixels, Region.Width * 4);
+        image.Freeze();
+        FirstFrame = image;
     }
     internal Task StartAsync()
     {
@@ -87,6 +102,7 @@ internal sealed class RecordingSession
         // 输出先写同目录临时文件，编码收尾成功才发布，保护用户已有文件。
         var temp = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, ".desksnip-" + Guid.NewGuid().ToString("N") + System.IO.Path.GetExtension(Path));
         Mp4Writer? mp4 = null; GifWriter? gif = null;
+        var timerRaised = timeBeginPeriod(1) == 0;
         try
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
@@ -121,12 +137,13 @@ internal sealed class RecordingSession
                         if (elapsed < nextFrame) { Monitor.Wait(gate, Math.Max(1, Math.Min(50, (int)((nextFrame - elapsed) / TimeSpan.TicksPerMillisecond)))); continue; }
                     }
                     grabber.Copy(current, cursor);
+                    CaptureFirstFrame(current);
                     if (pendingTime >= 0) Write(pending, pendingTime, elapsed - pendingTime);
                     var swap = pending; pending = current; current = swap;
                     pendingTime = elapsed; nextFrame = elapsed + nominal;
                 }
                 var end = Elapsed.Ticks;
-                if (pendingTime < 0) { grabber.Copy(pending, cursor); pendingTime = 0; }
+                if (pendingTime < 0) { grabber.Copy(pending, cursor); CaptureFirstFrame(pending); pendingTime = 0; }
                 Write(pending, pendingTime, Math.Max(nominal, end - pendingTime));
                 mp4?.Complete(); gif?.Dispose(); gif = null; mp4?.Dispose(); mp4 = null;
             }
@@ -137,6 +154,7 @@ internal sealed class RecordingSession
         catch (Exception e) { initialized.TrySetException(e); throw; }
         finally
         {
+            if (timerRaised) timeEndPeriod(1);
             try { gif?.Dispose(); }
             finally
             {
@@ -153,6 +171,8 @@ internal sealed class RecordingSession
     {
         Mp4Writer? writer = null; AudioCapture? system = null; AudioCapture? microphone = null;
         var segmentNumber = 0; var segmentStart = 0L; var segmentDuration = 0L;
+        var comInitialized = false; var mfStarted = false;
+        var timerRaised = timeBeginPeriod(1) == 0;
         void CompleteSegment()
         {
             if (writer == null) return;
@@ -162,13 +182,15 @@ internal sealed class RecordingSession
         }
         void Write(byte[] pixels, long timestamp, long duration)
         {
-            if (writer == null) { segmentStart = timestamp; writer = new Mp4Writer(Journal!.SegmentPath(segmentNumber), Region.Width, Region.Height, FramesPerSecond, settings.Quality); }
+            if (writer == null) { segmentStart = timestamp; writer = new Mp4Writer(Journal!.SegmentPath(segmentNumber), Region.Width, Region.Height, FramesPerSecond, settings.Quality, manageMediaFoundation: false); }
             writer.WriteFrame(pixels, timestamp - segmentStart, Math.Max(1, duration)); segmentDuration = timestamp - segmentStart + Math.Max(1, duration);
-            if (segmentDuration >= TimeSpan.FromSeconds(2).Ticks) CompleteSegment();
+            if (segmentDuration >= TimeSpan.FromSeconds(EnhancedSegmentSeconds).Ticks) CompleteSegment();
         }
         try
         {
             Ffmpeg.Find(settings.FfmpegPath);
+            Mf.Check(Native.CoInitializeEx(IntPtr.Zero, 0)); comInitialized = true;
+            Mf.Check(Mf.MFStartup(0x00020070, 0)); mfStarted = true;
             Journal = RecordingJournal.Create(settings.DataRoot, Region.Width, Region.Height, FramesPerSecond); Journal.SetAudio(settings.SystemAudio, settings.Microphone);
             using (var grabber = sourceFactory(Region))
             {
@@ -190,16 +212,36 @@ internal sealed class RecordingSession
                     }
                     if (system?.Failure != null || microphone?.Failure != null) throw new InvalidOperationException(L.Get("音频设备中断，已完成录制片段保留，可重新导出。"));
                     grabber.Copy(current, cursor);
+                    CaptureFirstFrame(current);
                     if (pendingTime >= 0) Write(pending, pendingTime, elapsed - pendingTime);
                     var swap = pending; pending = current; current = swap; pendingTime = elapsed; nextFrame = elapsed + nominal;
                 }
-                var end = Elapsed.Ticks; if (pendingTime < 0) { grabber.Copy(pending, cursor); pendingTime = 0; }
+                var end = Elapsed.Ticks; if (pendingTime < 0) { grabber.Copy(pending, cursor); CaptureFirstFrame(pending); pendingTime = 0; }
                 Write(pending, pendingTime, Math.Max(nominal, end - pendingTime)); CompleteSegment();
-                system?.Stop(end); microphone?.Stop(end); system?.Dispose(); system = null; microphone?.Dispose(); microphone = null;
+                StopAudioInParallel(system, microphone, end);
+                system?.Dispose(); system = null; microphone?.Dispose(); microphone = null;
             }
             if (discardRequested) { Journal.Discard(); return; }
-            var source = Journal.FilePath("source.mp4"); Ffmpeg.Join(Journal, source, settings.FfmpegPath, CancellationToken.None);
+            var source = Journal.FilePath("source.mp4");
+            Ffmpeg.Join(Journal, source, settings.FfmpegPath, CancellationToken.None, fastStart: !DeferFinalExport);
             if (DeferFinalExport) return;
+            if (Format == "MP4")
+            {
+                if (!settings.SystemAudio && !settings.Microphone)
+                {
+                    Ffmpeg.WriteOutput(Path, temporary => File.Copy(source, temporary, true));
+                    ExportProgress = 100;
+                }
+                else
+                {
+                    Ffmpeg.MuxAudioOnly(source, Path, settings.FfmpegPath,
+                        settings.SystemAudio ? Journal.FilePath("system.wav") : null,
+                        settings.Microphone ? Journal.FilePath("microphone.wav") : null,
+                        1, 1, Elapsed.TotalSeconds, CancellationToken.None, percent => ExportProgress = percent, fastStart: true);
+                }
+                Journal.MarkPublished();
+                return;
+            }
             var info = Ffmpeg.Probe(source, settings.FfmpegPath);
             var edit = new VideoEditOptions { EndSeconds = info.Duration, Crop = new PixelRect(0, 0, Region.Width, Region.Height), FramesPerSecond = FramesPerSecond, Quality = settings.Quality, Encoder = settings.Encoder };
             EncoderUsed = Ffmpeg.Export(source, Path, edit, settings.FfmpegPath, settings.SystemAudio ? Journal.FilePath("system.wav") : null,
@@ -213,8 +255,32 @@ internal sealed class RecordingSession
         }
         finally
         {
+            if (timerRaised) timeEndPeriod(1);
             try { system?.Dispose(); }
-            finally { try { microphone?.Dispose(); } finally { writer?.Dispose(); } }
+            finally
+            {
+                try { microphone?.Dispose(); }
+                finally
+                {
+                    try { writer?.Dispose(); }
+                    finally
+                    {
+                        if (mfStarted) Mf.MFShutdown();
+                        if (comInitialized) Native.CoUninitialize();
+                    }
+                }
+            }
         }
+    }
+    private static void StopAudioInParallel(AudioCapture? system, AudioCapture? microphone, long end)
+    {
+        if (system != null && microphone != null)
+        {
+            var tasks = new[] { Task.Run(() => system.Stop(end)), Task.Run(() => microphone.Stop(end)) };
+            Task.WhenAll(tasks).GetAwaiter().GetResult();
+            return;
+        }
+        system?.Stop(end);
+        microphone?.Stop(end);
     }
 }

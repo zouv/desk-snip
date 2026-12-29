@@ -114,6 +114,7 @@ public sealed class HistoryEntry
 public sealed class LocalStore
 {
     private readonly ManagedDirectory directory;
+    private readonly object historyGate = new object();
     private List<HistoryEntry> history;
     public LocalStore(string root)
     {
@@ -129,7 +130,7 @@ public sealed class LocalStore
     public AppSettings Settings { get; private set; }
     public string Root => directory.Root;
     public string LoadIssue { get; private set; }
-    public IReadOnlyList<HistoryEntry> History => history.AsReadOnly();
+    public IReadOnlyList<HistoryEntry> History { get { lock (historyGate) return history.ToArray(); } }
     public void SaveSettings(AppSettings settings)
     {
         settings.Validate();
@@ -174,10 +175,15 @@ public sealed class LocalStore
     }
     private void AddEntry(HistoryEntry entry)
     {
-        var next = new[] { entry }.Concat(history).Take(Settings.HistoryLimit).ToList();
-        AtomicFile.WriteJson(directory.Resolve("history.json"), next);
-        var retired = history.Where(e => next.All(n => n.Id != e.Id)).ToArray();
-        history = next;
+        List<HistoryEntry> next;
+        HistoryEntry[] retired;
+        lock (historyGate)
+        {
+            next = new[] { entry }.Concat(history).Take(Settings.HistoryLimit).ToList();
+            AtomicFile.WriteJson(directory.Resolve("history.json"), next);
+            retired = history.Where(e => next.All(n => n.Id != e.Id)).ToArray();
+            history = next;
+        }
         foreach (var old in retired)
         {
             try { directory.Delete("history/" + old.FileName); }

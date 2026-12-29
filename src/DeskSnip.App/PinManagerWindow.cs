@@ -42,6 +42,8 @@ internal sealed class PinManagerWindow : ProductWindow
         actions.Children.Add(Ui.Button(L.Get("上移"), () => Change(() => controller.MovePinRecords(Selected, 0, -10))));
         actions.Children.Add(Ui.Button(L.Get("下移"), () => Change(() => controller.MovePinRecords(Selected, 0, 10))));
         actions.Children.Add(targetGroup); actions.Children.Add(Ui.Button(L.Get("移入分组"), () => Change(() => { if (targetGroup.SelectedItem is PinGroup group) controller.MovePinGroup(Selected, group.Id); })));
+        actions.Children.Add(Ui.Button(L.Get("合并为标签组"), () => Change(() => controller.MergePinsIntoTabGroup(Selected))));
+        actions.Children.Add(Ui.Button(L.Get("移出标签组"), () => Change(() => { foreach (var id in Selected) controller.DetachPinTab(id); })));
         actions.Children.Add(Ui.Button(L.Get("销毁所选"), () => { if (MessageBox.Show(this, L.Get("永久删除所选钉图和恢复记录？"), L.Get("销毁钉图"), MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes) Change(() => controller.DestroyPinRecords(Selected)); }));
         root.Children.Add(list); Reload();
     }

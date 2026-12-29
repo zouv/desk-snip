@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Windows;
@@ -21,6 +22,8 @@ internal sealed partial class PinWindow : ProductWindow
 {
     private readonly Image image;
     private readonly Border frame;
+    private readonly PinTabBar tabBar;
+    private readonly Border mergeBanner;
     private readonly PinSelectionGlow selectionGlow;
     private readonly Border pinHint;
     private readonly TextBlock pinHintText;
@@ -55,6 +58,23 @@ internal sealed partial class PinWindow : ProductWindow
     internal Action? PresentationChanged { get; set; }
     internal Action<PinWindow, bool>? SelectRequested { get; set; }
     internal Action<PinWindow, int, int>? MoveRequested { get; set; }
+    internal Action<PinWindow, PixelPoint>? DragMoveUpdated { get; set; }
+    internal Action<PinWindow, PixelPoint>? DragMoveEnded { get; set; }
+    internal Action<PinWindow>? DragMoveCanceled { get; set; }
+    internal Action<PinWindow, int>? CycleTabRequested { get; set; }
+    internal Action<string>? ActivateTabRequested { get; set; }
+    internal Action<string>? CloseTabRequested { get; set; }
+    internal Action<string>? RenameTabRequested { get; set; }
+    internal Action<string>? DetachTabRequested { get; set; }
+    internal Action<string, int>? ReorderTabRequested { get; set; }
+    internal Action<string, PixelPoint>? TabDragOutsideMoved { get; set; }
+    internal Action<string, PixelPoint>? TabDragOutsideEnded { get; set; }
+    internal Action? DissolveTabGroupRequested { get; set; }
+    internal Action? CloseTabGroupRequested { get; set; }
+    internal Func<PinWindow, IReadOnlyList<(string TargetId, string Label)>>? MergeTargetsRequested { get; set; }
+    internal Action<string, string>? MergeIntoTargetRequested { get; set; }
+    internal Func<bool>? CanMergeSelectedRequested { get; set; }
+    internal Action? MergeSelectedRequested { get; set; }
     internal Action<BitmapSource>? RecognizeRequested { get; set; }
     internal Action<BitmapSource>? ServiceRecognitionRequested { get; set; }
     internal Func<AppSettings>? SettingsRequested { get; set; }
@@ -81,12 +101,18 @@ internal sealed partial class PinWindow : ProductWindow
     internal string HintText => pinHintText.Text;
     internal string Id { get; }
     internal string GroupId { get; set; }
+    internal string TabGroupId { get; set; } = "";
+    internal int TabOrder { get; set; }
+    internal bool TabBarVisible => tabBar.Visibility == Visibility.Visible;
+    internal PinTabBar TabBar => tabBar;
+    internal bool MergeBannerVisible => mergeBanner.Visibility == Visibility.Visible;
     internal bool WantedVisible { get; set; } = true;
     internal PinWindow(BitmapSource source, PinRecord? record = null, Action<BitmapSource>? persist = null, bool restored = false, BitmapSource? originalSource = null, AppSettings? settings = null, PixelRect captureRegion = default, BitmapSource? annotationBase = null, AnnotationDocument? annotations = null)
     {
         Bitmap = source; original = originalSource ?? source; editableBase = annotationBase ?? source; editableDocument = annotations; this.persist = persist; this.restored = restored;
         initialSettings = settings?.Clone() ?? new AppSettings(); this.captureRegion = captureRegion;
         Id = record?.Id ?? Guid.NewGuid().ToString("N"); GroupId = record?.GroupId ?? "default";
+        TabGroupId = record?.TabGroupId ?? ""; TabOrder = record?.TabOrder ?? 0;
         Title = L.Get("DeskSnip · 钉图"); WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent;
         Topmost = record?.Topmost ?? initialSettings.PinDefaultTopmost; Presentation.Topmost = Topmost; ShowInTaskbar = !Topmost && initialSettings.PinTaskbarWhenUnpinned; ShowActivated = false; WindowStartupLocation = WindowStartupLocation.Manual;
         Presentation.SetOpacity(initialSettings.PinDefaultOpacity / 100d);
@@ -101,6 +127,37 @@ internal sealed partial class PinWindow : ProductWindow
         RenderOptions.SetBitmapScalingMode(image, initialSettings.PinSmoothScaling ? BitmapScalingMode.HighQuality : BitmapScalingMode.NearestNeighbor);
         var grid = new Grid(); grid.Children.Add(image); this.grid = grid;
         frame = new Border { Child = grid, BorderThickness = new Thickness(1), BorderBrush = Ui.Accent, Background = Brushes.White };
+        tabBar = new PinTabBar { Visibility = Visibility.Collapsed };
+        tabBar.ActivateRequested = id => ActivateTabRequested?.Invoke(id);
+        tabBar.CloseTabRequested = id => CloseTabRequested?.Invoke(id);
+        tabBar.RenameTabRequested = id => RenameTabRequested?.Invoke(id);
+        tabBar.DetachTabRequested = id => DetachTabRequested?.Invoke(id);
+        tabBar.ReorderRequested = (id, index) => ReorderTabRequested?.Invoke(id, index);
+        tabBar.TabDragOutsideMoved = (id, point) => TabDragOutsideMoved?.Invoke(id, point);
+        tabBar.TabDragOutsideEnded = (id, point) => TabDragOutsideEnded?.Invoke(id, point);
+        tabBar.DissolveGroupRequested = () => DissolveTabGroupRequested?.Invoke();
+        tabBar.CloseGroupRequested = () => CloseTabGroupRequested?.Invoke();
+        tabBar.WindowDragStarted = () => { if (!inlineEditing) SelectRequested?.Invoke(this, false); };
+        tabBar.WindowDragDelta = (dx, dy) =>
+        {
+            if (inlineEditing || !CanMove) return;
+            if (MoveRequested != null) MoveRequested(this, dx, dy); else MoveByPhysical(dx, dy);
+        };
+        tabBar.WindowDragMoved = point => { if (!inlineEditing && CanMove) DragMoveUpdated?.Invoke(this, point); };
+        tabBar.WindowDragEnded = point =>
+        {
+            if (!inlineEditing && CanMove) DragMoveEnded?.Invoke(this, point);
+            PresentationChanged?.Invoke();
+        };
+        tabBar.WindowDragCanceled = () => DragMoveCanceled?.Invoke(this);
+        mergeBanner = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(220, 52, 137, 245)), CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(8, 8, 8, 0),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+            Child = new TextBlock { Text = L.Get("松开合并为标签组"), Foreground = Brushes.White, FontSize = 11, FontWeight = FontWeights.SemiBold, FontFamily = new FontFamily("Microsoft YaHei UI") }
+        };
         selectionGlow = new PinSelectionGlow { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
         pinHintText = new TextBlock { Foreground = Brushes.White, FontSize = 12, FontFamily = new FontFamily("Microsoft YaHei UI") };
         pinHint = new Border
@@ -108,7 +165,13 @@ internal sealed partial class PinWindow : ProductWindow
             Background = new SolidColorBrush(Color.FromArgb(214, 24, 30, 38)), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 4, 8, 4),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10), IsHitTestVisible = false, Visibility = Visibility.Collapsed, Child = pinHintText
         };
-        var root = new Grid { Children = { frame, selectionGlow, pinHint } }; Content = root;
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(tabBar, 0);
+        Grid.SetRow(frame, 1); Grid.SetRow(selectionGlow, 1); Grid.SetRow(pinHint, 1); Grid.SetRow(mergeBanner, 1);
+        root.Children.Add(tabBar); root.Children.Add(frame); root.Children.Add(selectionGlow); root.Children.Add(pinHint); root.Children.Add(mergeBanner);
+        Content = root;
         pinHintTimer.Tick += (_, _) => { pinHintTimer.Stop(); pinHint.Visibility = Visibility.Collapsed; };
         Width = Math.Min(source.PixelWidth + 2, 900); Height = Width / source.PixelWidth * source.PixelHeight;
         SourceInitialized += (_, _) =>
@@ -181,11 +244,108 @@ internal sealed partial class PinWindow : ProductWindow
     private void ResizeImage()
     {
         var dpi = VisualTreeHelper.GetDpi(this);
-        Width = Math.Max(3, Bitmap.PixelWidth * Presentation.Scale / dpi.DpiScaleX + ChromeSize);
-        Height = Math.Max(3, Bitmap.PixelHeight * Presentation.Scale / dpi.DpiScaleY + ChromeSize);
+        var imageDipWidth = Bitmap.PixelWidth * Presentation.Scale / dpi.DpiScaleX;
+        var imageDipHeight = Bitmap.PixelHeight * Presentation.Scale / dpi.DpiScaleY;
+        var tabVisible = TabBarVisible;
+        var extraHeight = tabVisible ? PinTabBar.BarHeight : 0;
+        var contentWidth = tabVisible ? Math.Max(PinTabBar.MinBarWidth, imageDipWidth) : imageDipWidth;
+        if (tabVisible && imageDipWidth < PinTabBar.MinBarWidth)
+        {
+            frame.HorizontalAlignment = HorizontalAlignment.Left;
+            frame.Width = Math.Max(3, imageDipWidth + 2);
+        }
+        else
+        {
+            frame.HorizontalAlignment = HorizontalAlignment.Stretch;
+            frame.Width = double.NaN;
+        }
+        Width = Math.Max(3, contentWidth + ChromeSize);
+        Height = Math.Max(3, imageDipHeight + ChromeSize + extraHeight);
         Opacity = Presentation.ClickThrough ? Math.Min(Settings.PinClickThroughOpacity / 100d, Presentation.Opacity) : Presentation.Opacity;
         PositionRescueToolbar();
         PresentationChanged?.Invoke();
+    }
+    private void ApplyFrameMargins()
+    {
+        var margin = Settings.PinShowShadow ? 6d : 0d;
+        var tabVisible = TabBarVisible;
+        tabBar.Margin = new Thickness(margin, margin, margin, 0);
+        frame.Margin = tabVisible ? new Thickness(margin, 0, margin, margin) : new Thickness(margin);
+    }
+    internal void UpdateTabBar(IReadOnlyList<PinTabItem> items)
+    {
+        if (closed) return;
+        var wasVisible = TabBarVisible;
+        var nowVisible = items != null && items.Count >= 2;
+        if (nowVisible) tabBar.SetTabs(items!);
+        else tabBar.SetTabs(Array.Empty<PinTabItem>());
+        tabBar.Visibility = nowVisible ? Visibility.Visible : Visibility.Collapsed;
+        ApplyFrameMargins();
+        if (wasVisible != nowVisible)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var shiftY = (int)Math.Round(PinTabBar.BarHeight * dpi.DpiScaleY);
+            if (handle != IntPtr.Zero && Native.GetWindowRect(handle, out var rect))
+                Native.SetWindowPos(handle, IntPtr.Zero, rect.Left, rect.Top + (nowVisible ? -shiftY : shiftY), 0, 0, 0x0015);
+            else if (!double.IsNaN(Top))
+                Top += nowVisible ? -PinTabBar.BarHeight : PinTabBar.BarHeight;
+        }
+        ResizeImage();
+        UpdateFrame();
+    }
+    internal void ShowMergePreview(int? slot)
+    {
+        if (closed) return;
+        if (!slot.HasValue)
+        {
+            tabBar.ShowDropSlot(null);
+            mergeBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (TabBarVisible)
+        {
+            mergeBanner.Visibility = Visibility.Collapsed;
+            tabBar.ShowDropSlot(slot);
+        }
+        else
+        {
+            tabBar.ShowDropSlot(null);
+            mergeBanner.Visibility = Visibility.Visible;
+        }
+    }
+    internal (bool Hit, int Slot) HitTestMergeZone(PixelPoint screenPoint)
+    {
+        if (closed || !IsVisible || inlineEditing || Presentation.ClickThrough || handle == IntPtr.Zero) return (false, 0);
+        if (!Native.GetWindowRect(handle, out var rect)) return (false, 0);
+        if (screenPoint.X < rect.Left || screenPoint.X > rect.Right) return (false, 0);
+        var dpi = VisualTreeHelper.GetDpi(this);
+        if (TabBarVisible)
+        {
+            var top = rect.Top - 8;
+            var bottom = rect.Top + (int)Math.Ceiling((PinTabBar.BarHeight + 18) * dpi.DpiScaleY);
+            if (screenPoint.Y < top || screenPoint.Y > bottom) return (false, 0);
+            return (true, tabBar.SlotAtScreenPoint(screenPoint));
+        }
+        var height = Math.Max(1, rect.Bottom - rect.Top);
+        var zone = Math.Min((int)Math.Ceiling(36 * dpi.DpiScaleY), Math.Max((int)Math.Ceiling(22 * dpi.DpiScaleY), height / 3));
+        if (screenPoint.Y < rect.Top - 8 || screenPoint.Y > rect.Top + zone) return (false, 0);
+        return (true, 1);
+    }
+    internal PixelPoint GetPhysicalPosition()
+    {
+        if (handle != IntPtr.Zero && Native.GetWindowRect(handle, out var rect)) return new PixelPoint(rect.Left, rect.Top);
+        return new PixelPoint(double.IsNaN(Left) ? 0 : Left, double.IsNaN(Top) ? 0 : Top);
+    }
+    internal void SetPhysicalPosition(int x, int y)
+    {
+        if (handle != IntPtr.Zero) Native.SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, 0x0015);
+        else { var dpi = VisualTreeHelper.GetDpi(this); Left = x / dpi.DpiScaleX; Top = y / dpi.DpiScaleY; }
+    }
+    internal void SyncTopmost(bool topmost)
+    {
+        if (Presentation.Topmost == topmost) return;
+        Presentation.Topmost = topmost;
+        SetInteraction();
     }
     private void SetInteraction()
     {
@@ -226,7 +386,8 @@ internal sealed partial class PinWindow : ProductWindow
         if (closed) return;
         var current = Settings;
         RenderOptions.SetBitmapScalingMode(image, current.PinSmoothScaling ? BitmapScalingMode.HighQuality : BitmapScalingMode.NearestNeighbor);
-        frame.Margin = new Thickness(current.PinShowShadow ? 6 : 0);
+        ApplyFrameMargins();
+        tabBar.ApplyTheme();
         frame.Effect = current.PinShowShadow ? new DropShadowEffect { Color = Colors.Black, BlurRadius = 6, ShadowDepth = 1, Opacity = .3 } : null;
         frame.Background = current.PinTransparentBackground == "Transparent" ? Brushes.Transparent : current.PinTransparentBackground == "Light" ? Brushes.White : current.PinTransparentBackground == "Dark" ? Brush("#202020") : Checkerboard();
         AllowDrop = !Presentation.Locked || !current.PinLockDrop;
@@ -360,8 +521,13 @@ internal sealed partial class PinWindow : ProductWindow
         if ((keyboard ? Settings.PinConfirmKeyClose : Settings.PinConfirmMouseClose) && MessageBox.Show(this, L.Get("关闭当前钉图？关闭后可从历史恢复。"), L.Get("关闭钉图"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         forceClose = true; Close();
     }
-    private void CloseFromEscape()
+    internal void CloseFromEscape()
     {
+        if (!string.IsNullOrEmpty(TabGroupId) && TabBarVisible && DetachTabRequested != null)
+        {
+            DetachTabRequested(Id);
+            return;
+        }
         if (!PinPreferenceRules.CloseAllowed(Settings, Presentation.Locked, true)) return;
         forceClose = true; Close();
     }
@@ -377,6 +543,7 @@ internal sealed partial class PinWindow : ProductWindow
     internal PinRecord CaptureRecord(PinRecord record)
     {
         var value = record.Clone(); value.Title = Title; value.GroupId = GroupId; value.Visible = WantedVisible;
+        value.TabGroupId = TabGroupId; value.TabOrder = TabOrder;
         if (handle != IntPtr.Zero && Native.GetWindowRect(handle, out var rect)) { value.X = rect.Left; value.Y = rect.Top; }
         else { value.X = double.IsNaN(Left) ? 0 : Left; value.Y = double.IsNaN(Top) ? 0 : Top; }
         value.Scale = Presentation.Scale; value.Opacity = Presentation.Opacity; value.Locked = Presentation.Locked; value.ClickThrough = Presentation.ClickThrough; value.Topmost = Presentation.Topmost;
@@ -391,6 +558,12 @@ internal sealed partial class PinWindow : ProductWindow
     {
         if (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is ComboBox) return;
         if (inlineEditing) { if (HandleInlineEditKey(e)) e.Handled = true; return; }
+        if (e.Key == Key.Tab && (Keyboard.Modifiers & ModifierKeys.Control) != 0 && TabBarVisible)
+        {
+            CycleTabRequested?.Invoke(this, (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape) { CloseFromEscape(); e.Handled = true; return; }
         if (HandleConfiguredKey(e)) return;
         if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None) { BeginInlineEdit(); e.Handled = true; return; }

@@ -245,6 +245,37 @@ public class ReferenceBehaviorUiTests
         }
     });
 
+    [Fact] public void InlinePlaybackAutoPlaysOnLoadAndSkipsReencodeWhenUnedited() => ImagingTests.Sta(() =>
+    {
+        var info = new DeskSnip.App.Recording.MediaInfo { Width = 400, Height = 300, Duration = 2.5, Fps = 30 };
+        var settings = new AppSettings { VideoQuality = 90, VideoEncoder = VideoEncoder.Auto };
+        var first = Image(400, 300);
+        var overlay = new PlaybackWindow(Path.Combine(Path.GetTempPath(), "missing.mp4"), "MP4", inlineRegion: new PixelRect(100, 100, 400, 300),
+            pending: true, defaultSaveFormat: "MP4", sourceRequiresExport: true, settings: settings,
+            initialInfo: info, initialFirstFrame: first, sourceFps: 30);
+        var frame = (Image)typeof(PlaybackWindow).GetField("firstFrame", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(overlay)!;
+        var player = (MediaElement)typeof(PlaybackWindow).GetField("player", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(overlay)!;
+        Assert.Same(first, frame.Source);
+        Assert.Equal(Visibility.Visible, frame.Visibility);
+        var canDirect = (bool)typeof(PlaybackWindow).GetMethod("CanDirectCopySource", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(overlay, new object[] { "MP4" })!;
+        Assert.True(canDirect);
+        player.Source = new Uri(Path.Combine(Path.GetTempPath(), "missing.mp4"));
+        typeof(PlaybackWindow).GetMethod("FinishPlaybackLoad", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(overlay, null);
+        Assert.True((bool)typeof(PlaybackWindow).GetField("playing", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(overlay)!);
+        Assert.Equal(Visibility.Collapsed, frame.Visibility);
+        Assert.Contains(Descendants((Panel)overlay.Content).OfType<Button>(), button => AutomationProperties.GetName(button) == "暂停");
+    });
+
+    [Fact] public void NativeFileDropClipboardRoundTripsUnicodePaths() => ImagingTests.Sta(() =>
+    {
+        var sample = Path.Combine(Path.GetTempPath(), "DeskSnip 测试 录屏.mp4");
+        ClipboardRetry.SetFileDropList(new System.Collections.Specialized.StringCollection { sample });
+        var drop = Clipboard.GetFileDropList();
+        Assert.NotNull(drop);
+        Assert.Single(drop);
+        Assert.Equal(sample, drop[0]);
+    });
+
     private sealed class CollectProgress : IProgress<double>
     {
         internal readonly List<double> Values = new List<double>();

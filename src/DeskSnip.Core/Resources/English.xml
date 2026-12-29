@@ -5932,4 +5932,108 @@ Right-click to manage · Drag to move</translation>
     <source>取消置顶</source>
     <translation>Cancel always on top</translation>
   </text>
+  <text>
+    <source> · 标签组</source>
+    <translation> · Tab group</translation>
+  </text>
+  <text>
+    <source>标签组</source>
+    <translation>Tab group</translation>
+  </text>
+  <text>
+    <source>合并为标签组</source>
+    <translation>Merge into tab group</translation>
+  </text>
+  <text>
+    <source>移出标签组</source>
+    <translation>Remove from tab group</translation>
+  </text>
+  <text>
+    <source>从标签组移出</source>
+    <translation>Remove from tab group</translation>
+  </text>
+  <text>
+    <source>解散标签组</source>
+    <translation>Dissolve tab group</translation>
+  </text>
+  <text>
+    <source>解散此标签组</source>
+    <translation>Dissolve this tab group</translation>
+  </text>
+  <text>
+    <source>关闭整组</source>
+    <translation>Close entire group</translation>
+  </text>
+  <text>
+    <source>关闭此页签</source>
+    <translation>Close this tab</translation>
+  </text>
+  <text>
+    <source>切换到此页签</source>
+    <translation>Switch to this tab</translation>
+  </text>
+  <text>
+    <source>重命名页签…</source>
+    <translation>Rename tab...</translation>
+  </text>
+  <text>
+    <source>下一个页签</source>
+    <translation>Next tab</translation>
+  </text>
+  <text>
+    <source>合并到其他钉图</source>
+    <translation>Merge into another pin</translation>
+  </text>
+  <text>
+    <source>将所选钉图合并为标签组</source>
+    <translation>Merge selected pins into tab group</translation>
+  </text>
+  <text>
+    <source>松开合并为标签组</source>
+    <translation>Release to merge into tab group</translation>
+  </text>
+  <text>
+    <source>页签 {0}</source>
+    <translation>Tab {0}</translation>
+  </text>
+  <text>
+    <source>关闭页签 {0}</source>
+    <translation>Close tab {0}</translation>
+  </text>
+  <text>
+    <source>{0}（{1} 张标签组）</source>
+    <translation>{0} ({1} tabs)</translation>
+  </text>
+  <text>
+    <source>只能将活动钉图合并为标签组。</source>
+    <translation>Only active pins can be merged into a tab group.</translation>
+  </text>
+  <text>
+    <source>至少选择两张活动钉图才能合并为标签组。</source>
+    <translation>Select at least two active pins to merge into a tab group.</translation>
+  </text>
+  <text>
+    <source>标签组标识无效。</source>
+    <translation>Invalid tab group identifier.</translation>
+  </text>
+  <text>
+    <source>钉图不属于此标签组。</source>
+    <translation>The pin does not belong to this tab group.</translation>
+  </text>
+  <text>
+    <source>钉图标签组状态无效。</source>
+    <translation>Invalid pin tab group state.</translation>
+  </text>
+  <text>
+    <source>拖动移动标签组</source>
+    <translation>Drag to move tab group</translation>
+  </text>
+  <text>
+    <source>左侧还有更多页签（点击或滚轮向左滚动）</source>
+    <translation>More tabs on the left (click or scroll left)</translation>
+  </text>
+  <text>
+    <source>右侧还有更多页签（点击或滚轮向右滚动）</source>
+    <translation>More tabs on the right (click or scroll right)</translation>
+  </text>
 </strings>

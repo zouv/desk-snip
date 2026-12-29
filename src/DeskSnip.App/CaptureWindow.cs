@@ -56,13 +56,13 @@ internal sealed partial class CaptureWindow : ProductWindow
     private readonly Ellipse[] handles = new Ellipse[8];
     private readonly SelectionInfoBar info;
     private readonly PixelMagnifier magnifier;
-    private readonly FloatingToolbar actions = new FloatingToolbar { Name = "CaptureActions" };
-    private readonly FloatingToolbar recordActions = new FloatingToolbar { Name = "CaptureRecordActions" };
+    private FloatingToolbar? actions;
+    private FloatingToolbar? recordActions;
     private readonly FloatingToolbar modes = new FloatingToolbar(true) { Name = "CaptureModes" };
-    private readonly AnnotationToolStrip captureToolStrip;
-    private readonly AnnotationToolStrip recordToolStrip;
-    private readonly AnnotationPanel capturePanel;
-    private readonly AnnotationPanel recordPanel;
+    private AnnotationToolStrip? captureToolStrip;
+    private AnnotationToolStrip? recordToolStrip;
+    private AnnotationPanel? capturePanel;
+    private AnnotationPanel? recordPanel;
     private AnnotationCanvas? inlineCanvas;
     private AnnotationListBar? annotationList;
     private int inlineClickRevision = -1;
@@ -97,7 +97,7 @@ internal sealed partial class CaptureWindow : ProductWindow
     private readonly Button targetButton;
     private CaptureShape shape;
     private readonly System.Windows.Shapes.Path contourOutline = new System.Windows.Shapes.Path { Stroke = FloatingTools.Blue, StrokeThickness = 1.5, IsHitTestVisible = false };
-    private readonly IReadOnlyList<CaptureTarget> targets;
+    private IReadOnlyList<CaptureTarget> targets;
     private readonly IReadOnlyList<PixelRect> recent;
     private readonly List<PixelPoint> contour = new List<PixelPoint>();
     private PixelRect hover;
@@ -160,7 +160,9 @@ internal sealed partial class CaptureWindow : ProductWindow
         elements = this.settings.ScreenshotUiDetection == "Elements";
         colorFormats = CapturePreferenceRules.ColorFormats(this.settings.ColorFormatOrder); colorFormat = colorFormats[0];
         var borderColor = (Brush)new BrushConverter().ConvertFromString(this.settings.SelectionBorderFollowsTheme ? this.settings.AccentColor : this.settings.SelectionBorderColor)!;
+        if (borderColor.CanFreeze) borderColor.Freeze();
         maskBrush = (Brush)new BrushConverter().ConvertFromString(this.settings.CaptureMaskColor)!;
+        if (maskBrush.CanFreeze) maskBrush.Freeze();
         mask.Fill = maskBrush;
         outline.Stroke = contourOutline.Stroke = borderColor;
         this.targets = targets ?? Array.Empty<CaptureTarget>(); this.recent = recent ?? Array.Empty<PixelRect>();
@@ -196,10 +198,66 @@ internal sealed partial class CaptureWindow : ProductWindow
         foreach (var area in this.recent) { var region = area; history.Items.Add(FloatingTools.Item(region.ToString(), () => SetSelection(region))); }
         var historyButton = FloatingTools.MenuButton(ToolGlyph.History, L.Get("历史选区"), history); historyButton.Width = 32; historyButton.IsEnabled = this.recent.Count > 0; modes.Items.Children.Add(historyButton);
         modes.Items.Children.Add(FloatingTools.Button(ToolGlyph.Restart, L.Get("重新框选"), () => SetSelection(default))); surface.Children.Add(modes);
+        magnifier = new PixelMagnifier(inspector, this.settings); surface.Children.Add(magnifier);
+        var hintBg = new SolidColorBrush(Color.FromArgb(210, 25, 30, 37)); hintBg.Freeze();
+        shortcutHint.Background = hintBg; shortcutHint.Padding = new Thickness(10, 5, 10, 5); shortcutHint.Name = "CaptureShortcutHints"; shortcutHint.IsHitTestVisible = false; surface.Children.Add(shortcutHint);
+        FloatingTools.Configure(modes.Items, this.settings.ToolbarIconSize, showShortcuts);
+        if (!Selection.IsEmpty)
+        {
+            if (recordingMode) EnsureRecordPanel(); else EnsureCapturePanel();
+        }
+        if (recordingMode && shapeButton != null) shapeButton.Visibility = Visibility.Collapsed;
+        UpdateShortcutHint();
+        SourceInitialized += (_, _) => Position();
+        Loaded += (_, _) =>
+        {
+            cursor = inspector.Clamp(CursorPosition()); Activate(); Focus(); Keyboard.Focus(this); ForceForeground();
+            if (Selection.IsEmpty) UpdateHover();
+            Redraw();
+            if (recordingMode) EnsureRecordingEscapeHook();
+            // 首帧呈屏后再在后台空闲预热当前模式的浮动面板，拉完选区即可零延迟弹出。
+            Dispatcher.BeginInvoke(new Action(() => { if (!uiAutomationClosed) { if (recordingMode) EnsureRecordPanel(); else EnsureCapturePanel(); } }), DispatcherPriority.Background);
+        };
+        Activated += (_, _) => EnsureRecordingEscapeHook();
+        SizeChanged += (_, _) => Redraw();
+        surface.MouseLeftButtonDown += Down; surface.MouseMove += Move; surface.MouseLeftButtonUp += Up;
+        surface.LostMouseCapture += (_, _) => { dragging = false; rightDrag.Cancel(); Redraw(); };
+        surface.PreviewMouseRightButtonDown += RightDown;
+        surface.PreviewMouseMove += (_, e) => { if (!rightDrag.Active) return; UpdateRightDrag(CursorPosition()); e.Handled = true; };
+        surface.PreviewMouseRightButtonUp += RightUp;
+        surface.MouseWheel += Wheel;
+        surface.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle && !inlineEditing && !IsControl(e.OriginalSource as DependencyObject)) { InvokeMouseAction(this.settings.ScreenshotMiddleClickAction); e.Handled = true; } };
+        uiAutomationTimer.Tick += (_, _) => { if (!uiAutomationClosed && IsVisible && !inlineEditing && !dragging && Selection.IsEmpty) UpdateHover(); };
+        uiAutomationTimer.Start();
+        Closed += (_, _) => { recordingEscapeHook?.Dispose(); recordingEscapeHook = null; StopUiAutomation(); };
+        PreviewKeyDown += KeyDownHandler; PreviewKeyUp += KeyUpHandler;
+        PreviewMouseDown += InlinePointerDown;
+    }
+
+    internal void SetTargets(IReadOnlyList<CaptureTarget> loaded)
+    {
+        if (uiAutomationClosed) return;
+        targets = loaded ?? Array.Empty<CaptureTarget>();
+        if (Selection.IsEmpty && !dragging && !inlineEditing)
+        {
+            UpdateHover(); Redraw();
+        }
+    }
+
+    private void InsertPanelBeforeMagnifier(UIElement panel)
+    {
+        var index = surface.Children.IndexOf(magnifier);
+        if (index >= 0) surface.Children.Insert(index, panel); else surface.Children.Add(panel);
+    }
+
+    private AnnotationPanel EnsureCapturePanel()
+    {
+        if (capturePanel != null) return capturePanel;
+        actions = new FloatingToolbar { Name = "CaptureActions" };
         actions.Items.Children.Add(FloatingTools.Divider());
         var camera = FloatingTools.Button(ToolGlyph.Camera, L.Get("切换到录屏"), SwitchToRecording, "G"); actions.Items.Children.Add(camera);
         actions.Items.Children.Add(FloatingTools.Button(ToolGlyph.Ocr, L.Get("文字识别"), () => Complete(CaptureAction.Ocr), "Shift+C"));
-        if (this.settings.ScreenshotSecondaryButtons)
+        if (settings.ScreenshotSecondaryButtons)
         {
             actions.Items.Children.Add(FloatingTools.Button(ToolGlyph.Cloud, L.Get("联网识别"), () => Complete(CaptureAction.ServiceRecognition)));
             var longCapture = FloatingTools.Button(ToolGlyph.Scroll, L.Get("长截图"), () => Complete(CaptureAction.LongScreenshot), "L"); actions.Items.Children.Add(longCapture);
@@ -210,13 +268,24 @@ internal sealed partial class CaptureWindow : ProductWindow
         actions.Items.Children.Add(FloatingTools.Divider());
         actions.Items.Children.Add(FloatingTools.Button(ToolGlyph.Copy, L.Get("复制截图并退出"), () => Complete(CaptureAction.Copy), "Enter / Ctrl+C"));
         actions.Items.Children.Add(FloatingTools.Divider());
-        captureToolStrip = new AnnotationToolStrip(this.settings, kind => SelectCaptureTool(kind));
+        captureToolStrip = new AnnotationToolStrip(settings, kind => SelectCaptureTool(kind));
         captureToolStrip.BuildInto(actions.Items);
         actions.Items.Children.Add(FloatingTools.Divider());
         var panelDrag = FloatingTools.Button(ToolGlyph.Grip, L.Get("拖动截图面板"), () => { }); AttachPanelDrag(panelDrag); actions.Items.Children.Add(panelDrag);
         actions.Items.Children.Add(FloatingTools.Button(ToolGlyph.Close, L.Get("取消"), () => DialogResult = false, "Esc"));
+        capturePanel = new AnnotationPanel(actions) { Visibility = Visibility.Collapsed };
+        FloatingTools.Configure(actions.Items, settings.ToolbarIconSize, showShortcuts);
+        actions.Visibility = Visibility.Collapsed;
+        InsertPanelBeforeMagnifier(capturePanel);
+        return capturePanel;
+    }
+
+    private AnnotationPanel EnsureRecordPanel()
+    {
+        if (recordPanel != null) return recordPanel;
+        recordActions = new FloatingToolbar { Name = "CaptureRecordActions" };
         var recordingPlan = Plan;
-        var defaultRecordingFormat = this.settings.RecordingFormat;
+        var defaultRecordingFormat = settings.RecordingFormat;
         var recordStart = FloatingTools.RecordButton(L.Get("开始录制"), () => Complete(CaptureAction.Record), "Enter"); recordActions.Items.Children.Add(recordStart);
         var recordTime = FloatingTools.RecordTime(); recordTime.ToolTip = L.Get("录制时长"); recordActions.Items.Children.Add(recordTime);
         var fpsMenu = FloatingTools.Menu();
@@ -265,35 +334,16 @@ internal sealed partial class CaptureWindow : ProductWindow
         recordActions.Items.Children.Add(FloatingTools.Divider());
         recordActions.Items.Children.Add(FloatingTools.Button(ToolGlyph.Crop, L.Get("切回截图"), SwitchToScreenshot, "G"));
         recordActions.Items.Children.Add(FloatingTools.Divider());
-        recordToolStrip = new AnnotationToolStrip(this.settings, kind => SetRecordingMarking(kind));
+        recordToolStrip = new AnnotationToolStrip(settings, kind => SetRecordingMarking(kind));
         recordToolStrip.BuildInto(recordActions.Items);
         recordActions.Items.Children.Add(FloatingTools.Divider());
         var recordDrag = FloatingTools.Button(ToolGlyph.Grip, L.Get("拖动录制面板"), () => { }); AttachPanelDrag(recordDrag); recordActions.Items.Children.Add(recordDrag);
         recordActions.Items.Children.Add(FloatingTools.Button(ToolGlyph.Close, L.Get("取消"), () => DialogResult = false, "Esc"));
-        capturePanel = new AnnotationPanel(actions); recordPanel = new AnnotationPanel(recordActions);
-        surface.Children.Add(capturePanel); surface.Children.Add(recordPanel);
-        magnifier = new PixelMagnifier(inspector, this.settings); surface.Children.Add(magnifier);
-        shortcutHint.Background = new SolidColorBrush(Color.FromArgb(210, 25, 30, 37)); shortcutHint.Padding = new Thickness(10, 5, 10, 5); shortcutHint.Name = "CaptureShortcutHints"; shortcutHint.IsHitTestVisible = false; surface.Children.Add(shortcutHint);
-        FloatingTools.Configure(actions.Items, this.settings.ToolbarIconSize, showShortcuts); FloatingTools.Configure(recordActions.Items, this.settings.ToolbarIconSize, showShortcuts); FloatingTools.Configure(modes.Items, this.settings.ToolbarIconSize, showShortcuts);
-        actions.Visibility = recordingMode ? Visibility.Collapsed : Visibility.Visible; recordActions.Visibility = recordingMode ? Visibility.Visible : Visibility.Collapsed;
-        if (recordingMode && shapeButton != null) shapeButton.Visibility = Visibility.Collapsed;
-        UpdateShortcutHint();
-        SourceInitialized += (_, _) => Position();
-        Loaded += (_, _) => { cursor = inspector.Clamp(CursorPosition()); Activate(); Focus(); Keyboard.Focus(this); ForceForeground(); Redraw(); if (recordingMode) EnsureRecordingEscapeHook(); };
-        Activated += (_, _) => EnsureRecordingEscapeHook();
-        SizeChanged += (_, _) => Redraw();
-        surface.MouseLeftButtonDown += Down; surface.MouseMove += Move; surface.MouseLeftButtonUp += Up;
-        surface.LostMouseCapture += (_, _) => { dragging = false; rightDrag.Cancel(); Redraw(); };
-        surface.PreviewMouseRightButtonDown += RightDown;
-        surface.PreviewMouseMove += (_, e) => { if (!rightDrag.Active) return; UpdateRightDrag(CursorPosition()); e.Handled = true; };
-        surface.PreviewMouseRightButtonUp += RightUp;
-        surface.MouseWheel += Wheel;
-        surface.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle && !inlineEditing && !IsControl(e.OriginalSource as DependencyObject)) { InvokeMouseAction(this.settings.ScreenshotMiddleClickAction); e.Handled = true; } };
-        uiAutomationTimer.Tick += (_, _) => { if (!uiAutomationClosed && IsVisible && !inlineEditing && !dragging && Selection.IsEmpty) UpdateHover(); };
-        uiAutomationTimer.Start();
-        Closed += (_, _) => { recordingEscapeHook?.Dispose(); recordingEscapeHook = null; StopUiAutomation(); };
-        PreviewKeyDown += KeyDownHandler; PreviewKeyUp += KeyUpHandler;
-        PreviewMouseDown += InlinePointerDown;
+        recordPanel = new AnnotationPanel(recordActions) { Visibility = Visibility.Collapsed };
+        FloatingTools.Configure(recordActions.Items, settings.ToolbarIconSize, showShortcuts);
+        recordActions.Visibility = Visibility.Collapsed;
+        InsertPanelBeforeMagnifier(recordPanel);
+        return recordPanel;
     }
 
     internal void SetRecordingMarking(AnnotationKind? kind)
@@ -315,7 +365,8 @@ internal sealed partial class CaptureWindow : ProductWindow
             // 画布底图 alpha 0 保证未选工具时鼠标穿透；输入板只在画布下方提供 alpha 1，选定工具后才显示。
             recordingInputPlate = new Rectangle { Width = Selection.Width, Height = Selection.Height, Fill = TransparentHitBrush, Visibility = Visibility.Collapsed };
             surface.Children.Insert(0, recordingInputPlate); surface.Children.Insert(1, canvas);
-            recordToolStrip.Attach(canvas); recordPanel.AttachOptions(canvas, settings);
+            EnsureRecordPanel();
+            recordToolStrip!.Attach(canvas); recordPanel!.AttachOptions(canvas, settings);
             recordingAnnotationList = new AnnotationListBar(canvas) { Visibility = Visibility.Collapsed };
             surface.Children.Add(recordingAnnotationList);
         }
@@ -331,10 +382,10 @@ internal sealed partial class CaptureWindow : ProductWindow
         if (recordingAnnotationList != null) { surface.Children.Remove(recordingAnnotationList); recordingAnnotationList = null; }
         if (recordingCanvas != null) { surface.Children.Remove(recordingCanvas); recordingCanvas = null; }
         if (recordingInputPlate != null) { surface.Children.Remove(recordingInputPlate); recordingInputPlate = null; }
-        recordToolStrip.Attach(null); recordPanel.DetachOptions();
+        recordToolStrip?.Attach(null); recordPanel?.DetachOptions();
         recordingMarkingKind = null;
     }
-    private void UpdateRecordToolSelection() => recordToolStrip.UpdateSelection();
+    private void UpdateRecordToolSelection() => recordToolStrip?.UpdateSelection();
     /// <summary>录屏标注底图保持 alpha 0；可见的标注仍会渲染，鼠标输入由录制输入板按需提供。</summary>
     private static BitmapSource TransparentLayer(int width, int height)
     {
@@ -444,6 +495,7 @@ internal sealed partial class CaptureWindow : ProductWindow
         if (recordingMode || inlineEditing || dragging || Selection.IsEmpty) return;
         if (inlineCanvas == null)
         {
+            EnsureCapturePanel();
             var image = ScreenCapture.Crop(SelectedDesktop, bounds, Selection);
             inlineCanvas = new AnnotationCanvas(image, settings) { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             inlineCanvas.ToolChanged += () => LastInlineTool = inlineCanvas.LastTool;
@@ -451,9 +503,9 @@ internal sealed partial class CaptureWindow : ProductWindow
             inlineCanvas.PreviewMouseLeftButtonDown += InlineCanvasEdgeDown;
             surface.Children.Insert(0, inlineCanvas);
             annotationList = new AnnotationListBar(inlineCanvas) { Visibility = Visibility.Collapsed };
-            var actionIndex = surface.Children.IndexOf(capturePanel);
+            var actionIndex = surface.Children.IndexOf(capturePanel!);
             surface.Children.Insert(actionIndex >= 0 ? actionIndex : surface.Children.Count, annotationList);
-            captureToolStrip.Attach(inlineCanvas); capturePanel.AttachOptions(inlineCanvas, settings);
+            captureToolStrip!.Attach(inlineCanvas); capturePanel!.AttachOptions(inlineCanvas, settings);
             inlineCanvas.Changed += Redraw;
         }
         inlineEditing = true; inlineCanvas.SetTool(tool ?? RememberedScreenshotTool()); LastInlineTool = inlineCanvas.Kind.HasValue ? inlineCanvas.LastTool : null;
@@ -488,14 +540,15 @@ internal sealed partial class CaptureWindow : ProductWindow
             catch (ArgumentException) { }
         }
         inlineCanvas = canvas; inlineEditing = true;
+        EnsureCapturePanel();
         canvas.ToolChanged += () => LastInlineTool = canvas.LastTool;
         canvas.TextEditorPointerDown += InlineTextPointerDown;
         canvas.PreviewMouseLeftButtonDown += InlineCanvasEdgeDown;
         surface.Children.Insert(0, canvas);
         annotationList = new AnnotationListBar(canvas) { Visibility = Visibility.Collapsed };
-        var actionIndex = surface.Children.IndexOf(capturePanel);
+        var actionIndex = surface.Children.IndexOf(capturePanel!);
         surface.Children.Insert(actionIndex >= 0 ? actionIndex : surface.Children.Count, annotationList);
-        captureToolStrip.Attach(canvas); capturePanel.AttachOptions(canvas, settings);
+        captureToolStrip!.Attach(canvas); capturePanel!.AttachOptions(canvas, settings);
         canvas.Changed += Redraw;
         LastInlineTool = canvas.LastTool; inlineClickRevision = -1;
         Redraw();
@@ -508,7 +561,7 @@ internal sealed partial class CaptureWindow : ProductWindow
             surface.Children.Remove(inlineCanvas); inlineCanvas = null;
         }
         if (annotationList != null) { surface.Children.Remove(annotationList); annotationList = null; }
-        captureToolStrip.Attach(null); capturePanel.DetachOptions();
+        captureToolStrip?.Attach(null); capturePanel?.DetachOptions();
         inlineEditing = false; inlineResizing = false; inlineClickRevision = -1;
     }
     private async void DetectInlinePrivacy()
@@ -538,7 +591,7 @@ internal sealed partial class CaptureWindow : ProductWindow
     private bool IsControl(DependencyObject? source)
     {
         for (var node = source; node != null; node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
-            if (ReferenceEquals(node, info) || ReferenceEquals(node, actions) || ReferenceEquals(node, recordActions) || ReferenceEquals(node, modes) || ReferenceEquals(node, inlineCanvas) || ReferenceEquals(node, annotationList) || ReferenceEquals(node, recordingCanvas) || ReferenceEquals(node, recordingAnnotationList) || ReferenceEquals(node, capturePanel) || ReferenceEquals(node, recordPanel) || ReferenceEquals(node, capturePanel.Options) || ReferenceEquals(node, recordPanel.Options)) return true;
+            if (ReferenceEquals(node, info) || ReferenceEquals(node, actions) || ReferenceEquals(node, recordActions) || ReferenceEquals(node, modes) || ReferenceEquals(node, inlineCanvas) || ReferenceEquals(node, annotationList) || ReferenceEquals(node, recordingCanvas) || ReferenceEquals(node, recordingAnnotationList) || ReferenceEquals(node, capturePanel) || ReferenceEquals(node, recordPanel) || (capturePanel != null && ReferenceEquals(node, capturePanel.Options)) || (recordPanel != null && ReferenceEquals(node, recordPanel.Options))) return true;
         return false;
     }
     internal void SetSelection(PixelRect selection)
@@ -627,7 +680,7 @@ internal sealed partial class CaptureWindow : ProductWindow
             if (handle == SelectionHandle.None) return;
             inlineResizing = true; inlineResizeSelection = Selection;
             if (inlineCanvas != null) inlineCanvas.Visibility = Visibility.Collapsed;
-            capturePanel.Visibility = Visibility.Collapsed;
+            if (capturePanel != null) capturePanel.Visibility = Visibility.Collapsed;
             if (annotationList != null) annotationList.Visibility = Visibility.Collapsed;
             Focus(); BeginInteraction(point, handle); surface.CaptureMouse(); Redraw(); e.Handled = true; return;
         }
@@ -786,7 +839,7 @@ internal sealed partial class CaptureWindow : ProductWindow
         if (handle == SelectionHandle.None) return;
         inlineResizing = true; inlineResizeSelection = Selection;
         if (inlineCanvas != null) inlineCanvas.Visibility = Visibility.Collapsed;
-        capturePanel.Visibility = Visibility.Collapsed;
+        if (capturePanel != null) capturePanel.Visibility = Visibility.Collapsed;
         if (annotationList != null) annotationList.Visibility = Visibility.Collapsed;
         Focus(); BeginInteraction(point, handle); surface.CaptureMouse(); Redraw(); e.Handled = true;
     }
@@ -912,7 +965,9 @@ internal sealed partial class CaptureWindow : ProductWindow
     }
     private void Redraw()
     {
-        info.Update(Selection, inspector.Sample(cursor).Format(colorFormat));
+        var showInfo = !inlineEditing && !recordingMode && !toolsHidden && (settings.ScreenshotShowInfoBar || info.IsExpanded);
+        info.Visibility = showInfo ? Visibility.Visible : Visibility.Collapsed;
+        if (showInfo) info.Update(Selection, inspector.Sample(cursor).Format(colorFormat));
         if (shapeButton?.Content is StackPanel shapeIcons && shapeIcons.Children[0] is ToolIcon icon) icon.SetGlyph(shape == CaptureShape.Ellipse ? ToolGlyph.Ellipse : shape == CaptureShape.Polygon ? ToolGlyph.Polygon : shape == CaptureShape.Freehand ? ToolGlyph.Brush : ToolGlyph.Rectangle);
         FloatingTools.SetSelected(targetButton, elements);
         if (surface.ActualWidth < 1 || surface.ActualHeight < 1) return;
@@ -946,8 +1001,11 @@ internal sealed partial class CaptureWindow : ProductWindow
             using (var context = path.Open()) { context.BeginFigure(new Point((contour[0].X - bounds.X) * sx, (contour[0].Y - bounds.Y) * sy), true, true); foreach (var point in contour.Skip(1)) context.LineTo(new Point((point.X - bounds.X) * sx, (point.Y - bounds.Y) * sy), true, false); if (polygonBuilding) context.LineTo(new Point((cursor.X - bounds.X) * sx, (cursor.Y - bounds.Y) * sy), true, false); }
             region = path;
         }
-        mask.Data = shown.IsEmpty && contour.Count == 0 ? new RectangleGeometry(new Rect(0, 0, surface.ActualWidth, surface.ActualHeight)) :
-            new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, surface.ActualWidth, surface.ActualHeight)), region);
+        if (mask.Visibility == Visibility.Visible)
+        {
+            mask.Data = shown.IsEmpty && contour.Count == 0 ? new RectangleGeometry(new Rect(0, 0, surface.ActualWidth, surface.ActualHeight)) :
+                new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, surface.ActualWidth, surface.ActualHeight)), region);
+        }
         var irregular = ShapeResult != CaptureShape.Rectangle;
         contourOutline.Data = region; contourOutline.Visibility = irregular && (!shown.IsEmpty || contour.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
         outline.Visibility = shown.IsEmpty || irregular ? Visibility.Collapsed : Visibility.Visible;
@@ -975,14 +1033,15 @@ internal sealed partial class CaptureWindow : ProductWindow
         var viewport = new Rect(0, 0, surface.ActualWidth, surface.ActualHeight);
         var captureVisible = !recordingMode && !Selection.IsEmpty && !dragging && !toolsHidden;
         var recordVisible = recordingMode && !Selection.IsEmpty && !dragging && !toolsHidden && !recordingTransition;
-        actions.Visibility = captureVisible ? Visibility.Visible : Visibility.Collapsed;
-        recordActions.Visibility = recordVisible ? Visibility.Visible : Visibility.Collapsed;
-        capturePanel.Visibility = captureVisible ? Visibility.Visible : Visibility.Collapsed;
-        recordPanel.Visibility = recordVisible ? Visibility.Visible : Visibility.Collapsed;
-        capturePanel.UpdateStyleVisibility(); recordPanel.UpdateStyleVisibility();
+        if (captureVisible) EnsureCapturePanel();
+        if (recordVisible) EnsureRecordPanel();
+        if (actions != null) actions.Visibility = captureVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (recordActions != null) recordActions.Visibility = recordVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (capturePanel != null) { capturePanel.Visibility = captureVisible ? Visibility.Visible : Visibility.Collapsed; capturePanel.UpdateStyleVisibility(); }
+        if (recordPanel != null) { recordPanel.Visibility = recordVisible ? Visibility.Visible : Visibility.Collapsed; recordPanel.UpdateStyleVisibility(); }
         Rect actionRect = Rect.Empty;
         var activePanel = recordingMode ? recordPanel : capturePanel;
-        if ((recordingMode ? recordVisible : captureVisible))
+        if ((recordingMode ? recordVisible : captureVisible) && activePanel != null)
         {
             var available = Math.Max(1, surface.ActualWidth - 16);
             activePanel.MaxWidth = Math.Max(240, Math.Min(960, available));
@@ -1013,24 +1072,39 @@ internal sealed partial class CaptureWindow : ProductWindow
                 Place(listBar, FloatingLayout.AnnotationList(viewport, rect, listBar.DesiredSize));
             }
         }
-        info.Visibility = inlineEditing || recordingMode || toolsHidden || !settings.ScreenshotShowInfoBar && !info.IsExpanded ? Visibility.Collapsed : Visibility.Visible;
-        info.MaxWidth = Math.Max(1, Math.Min(340, surface.ActualWidth - 16)); info.Measure(new Size(info.MaxWidth, double.PositiveInfinity));
-        var infoRect = Selection.IsEmpty ? FloatingLayout.Clamp(viewport, new Point(24, 24), info.DesiredSize) : FloatingLayout.Info(viewport, rect, info.DesiredSize, actionRect);
-        Place(info, infoRect);
-        modes.Visibility = inlineEditing || recordingMode || dragging || toolsHidden ? Visibility.Collapsed : Visibility.Visible;
-        modes.Items.MaxHeight = Math.Max(34, surface.ActualHeight - 26); modes.Measure(new Size(double.PositiveInfinity, surface.ActualHeight - 16));
-        var modeRect = Selection.IsEmpty ? FloatingLayout.Clamp(viewport, new Point(viewport.Right - modes.DesiredSize.Width - 12, 24), modes.DesiredSize) : FloatingLayout.Modes(viewport, rect, modes.DesiredSize, infoRect, actionRect);
-        Place(modes, modeRect);
+        Rect infoRect = Rect.Empty;
+        if (showInfo)
+        {
+            info.MaxWidth = Math.Max(1, Math.Min(340, surface.ActualWidth - 16)); info.Measure(new Size(info.MaxWidth, double.PositiveInfinity));
+            infoRect = Selection.IsEmpty ? FloatingLayout.Clamp(viewport, new Point(24, 24), info.DesiredSize) : FloatingLayout.Info(viewport, rect, info.DesiredSize, actionRect);
+            Place(info, infoRect);
+        }
+        var showModes = !inlineEditing && !recordingMode && !dragging && !toolsHidden;
+        modes.Visibility = showModes ? Visibility.Visible : Visibility.Collapsed;
+        if (showModes)
+        {
+            modes.Items.MaxHeight = Math.Max(34, surface.ActualHeight - 26); modes.Measure(new Size(double.PositiveInfinity, surface.ActualHeight - 16));
+            var modeRect = Selection.IsEmpty ? FloatingLayout.Clamp(viewport, new Point(viewport.Right - modes.DesiredSize.Width - 12, 24), modes.DesiredSize) : FloatingLayout.Modes(viewport, rect, modes.DesiredSize, infoRect, actionRect);
+            Place(modes, modeRect);
+        }
         var guideVisible = settings.ScreenshotGuideVisibility == "Always" || settings.ScreenshotGuideVisibility == "Alt" && alt;
-        magnifier.Visibility = !recordingTransition && !inlineEditing && !recordingMode && (magnifierPinned || settings.ScreenshotShowMagnifier || settings.GuideMagnifier && guideVisible) ? Visibility.Visible : Visibility.Collapsed;
-        magnifier.Update(cursor, Selection, colorFormat, relativeCoordinates);
-        var mouseX = (cursor.X - bounds.X) * sx; var mouseY = (cursor.Y - bounds.Y) * sy;
-        var mx = mouseX + 25 + magnifier.Width < surface.ActualWidth ? mouseX + 25 : mouseX - magnifier.Width - 25;
-        var my = mouseY + 25 + magnifier.Height < surface.ActualHeight ? mouseY + 25 : mouseY - magnifier.Height - 25;
-        Place(magnifier, mx, my, new Size(magnifier.Width, magnifier.Height));
-        shortcutHint.Visibility = showShortcuts && !inlineEditing && !toolsHidden && !dragging && !(recordingMode && !Selection.IsEmpty) ? Visibility.Visible : Visibility.Collapsed;
-        shortcutHint.MaxWidth = Math.Max(1, surface.ActualWidth - 24); shortcutHint.Measure(new Size(shortcutHint.MaxWidth, double.PositiveInfinity));
-        Place(shortcutHint, (surface.ActualWidth - shortcutHint.DesiredSize.Width) / 2, surface.ActualHeight - shortcutHint.DesiredSize.Height - 10, shortcutHint.DesiredSize);
+        var showMagnifier = !recordingTransition && !inlineEditing && !recordingMode && (magnifierPinned || settings.ScreenshotShowMagnifier || settings.GuideMagnifier && guideVisible);
+        magnifier.Visibility = showMagnifier ? Visibility.Visible : Visibility.Collapsed;
+        if (showMagnifier)
+        {
+            magnifier.Update(cursor, Selection, colorFormat, relativeCoordinates);
+            var mouseX = (cursor.X - bounds.X) * sx; var mouseY = (cursor.Y - bounds.Y) * sy;
+            var mx = mouseX + 25 + magnifier.Width < surface.ActualWidth ? mouseX + 25 : mouseX - magnifier.Width - 25;
+            var my = mouseY + 25 + magnifier.Height < surface.ActualHeight ? mouseY + 25 : mouseY - magnifier.Height - 25;
+            Place(magnifier, mx, my, new Size(magnifier.Width, magnifier.Height));
+        }
+        var showHint = showShortcuts && !inlineEditing && !toolsHidden && !dragging && !(recordingMode && !Selection.IsEmpty);
+        shortcutHint.Visibility = showHint ? Visibility.Visible : Visibility.Collapsed;
+        if (showHint)
+        {
+            shortcutHint.MaxWidth = Math.Max(1, surface.ActualWidth - 24); shortcutHint.Measure(new Size(shortcutHint.MaxWidth, double.PositiveInfinity));
+            Place(shortcutHint, (surface.ActualWidth - shortcutHint.DesiredSize.Width) / 2, surface.ActualHeight - shortcutHint.DesiredSize.Height - 10, shortcutHint.DesiredSize);
+        }
     }
     private void UpdateHover(bool enqueue = true)
     {

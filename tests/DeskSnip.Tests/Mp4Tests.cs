@@ -124,6 +124,13 @@ public class Mp4Tests
         finally { if (File.Exists(path)) File.Delete(path); }
     }
     [Fact] public void OddEncodingDimensionsAreRejected() => Assert.Throws<ArgumentException>(() => new Mp4Writer("unused.mp4", 31, 31, 15));
+    [Fact] public void TargetBitrateKeepsDesktopRecordingsCompact()
+    {
+        var fullHd30 = Mp4Writer.TargetBitrate(1920, 1080, 30, 80);
+        Assert.InRange(fullHd30, 2_500_000u, 7_000_000u);
+        var tiny = Mp4Writer.TargetBitrate(64, 48, 10, 80);
+        Assert.Equal(600_000u, tiny);
+    }
     private static uint ReadBe(byte[] bytes, int offset) => (uint)bytes[offset] << 24 | (uint)bytes[offset + 1] << 16 | (uint)bytes[offset + 2] << 8 | bytes[offset + 3];
     private static int Find(byte[] bytes, byte[] pattern)
     {

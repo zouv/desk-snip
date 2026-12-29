@@ -462,6 +462,7 @@ public class CaptureUiTests
             var dragIndex = Array.FindIndex(buttons, button => AutomationProperties.GetName(button) == "拖动截图面板");
             var cancelIndex = Array.FindIndex(buttons, button => AutomationProperties.GetName(button) == "取消");
             Assert.True(dragIndex >= 0 && cancelIndex > dragIndex);
+            window.SwitchToRecording(); content.UpdateLayout();
             var recordBar = Descendants(content).OfType<FloatingToolbar>().Single(bar => bar.Name == "CaptureRecordActions");
             Assert.Contains(Descendants(recordBar).OfType<Button>(), button => AutomationProperties.GetName(button) == "拖动录制面板");
         }
@@ -697,6 +698,31 @@ public class CaptureUiTests
             Assert.Contains("Rectangle=Ellipse", AnnotationToolDefaults.Serialize());
         }
         finally { AnnotationToolDefaults.Load(""); }
+    });
+
+    [Fact] public void CaptureWindowLazyBuildsPanelsAcceptsBgr32AndAsyncTargets() => ImagingTests.Sta(() =>
+    {
+        var pixels = new byte[200 * 120 * 4];
+        for (var i = 0; i < pixels.Length; i += 4) { pixels[i] = 10; pixels[i + 1] = 20; pixels[i + 2] = 30; pixels[i + 3] = 0; }
+        var bgr = BitmapSource.Create(200, 120, 96, 96, PixelFormats.Bgr32, null, pixels, 200 * 4); bgr.Freeze();
+        var inspector = new PixelInspector(bgr, new PixelRect(0, 0, 200, 120));
+        Assert.Equal("#1E140A", inspector.Sample(new PixelPoint(5, 5)).Format(PixelColorFormat.HashHex));
+        Assert.True(ForegroundInput.Allowed("", false));
+        var window = new CaptureWindow(bgr, new PixelRect(0, 0, 200, 120), false);
+        try
+        {
+            var content = (Grid)window.Content;
+            // 未框选时两套浮动工具栏延迟构建，缩短首次弹窗耗时。
+            Assert.DoesNotContain(Descendants(content).OfType<FloatingToolbar>(), bar => bar.Name == "CaptureActions" || bar.Name == "CaptureRecordActions");
+            window.SetTargets(new[] { new CaptureTarget("1", new PixelRect(0, 0, 100, 80), 0) });
+            content.Measure(new Size(200, 120)); content.Arrange(new Rect(0, 0, 200, 120)); content.UpdateLayout();
+            window.SetSelection(new PixelRect(10, 10, 100, 60)); content.UpdateLayout();
+            Assert.Single(Descendants(content).OfType<FloatingToolbar>(), bar => bar.Name == "CaptureActions");
+            Assert.DoesNotContain(Descendants(content).OfType<FloatingToolbar>(), bar => bar.Name == "CaptureRecordActions");
+            window.SwitchToRecording(); content.UpdateLayout();
+            Assert.Single(Descendants(content).OfType<FloatingToolbar>(), bar => bar.Name == "CaptureRecordActions");
+        }
+        finally { window.Close(); }
     });
 
     private static void Preview(Grid content, int width, int height, string name)

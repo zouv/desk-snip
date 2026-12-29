@@ -34,11 +34,18 @@ internal sealed partial class PinWindow
         return InputBindingRules.MouseAction(InputBindingCatalog.DefaultPin(preferences), ShortcutKeys.Modifiers(modifiers), gesture);
     }
     private static string ButtonName(MouseButton button) => button == MouseButton.Left ? "Left" : button == MouseButton.Right ? "Right" : button == MouseButton.Middle ? "Middle" : button == MouseButton.XButton1 ? "X1" : "X2";
+    private bool IsInTabBar(DependencyObject? source)
+    {
+        for (var node = source; node != null; node = node is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, tabBar)) return true;
+        return false;
+    }
     private void InitializeConfiguredMouse()
     {
         PreviewMouseDown += (_, e) =>
         {
             if (e.ChangedButton != MouseButton.Left) return;
+            if (IsInTabBar(e.OriginalSource as DependencyObject)) return;
             if (e.ClickCount == 1 && inlineEditing && inlineCanvas != null) { inlineClickRevision = inlineCanvas.Document.Revision; inlineClickUtc = DateTime.UtcNow; Native.GetCursorPos(out inlineClickScreen); }
             if (e.ClickCount < 2) return;
             if (inlineEditing && inlineCanvas != null)
@@ -55,7 +62,7 @@ internal sealed partial class PinWindow
         MouseDown += (_, e) =>
         {
             if (inlineEditing) return;
-            if (e.OriginalSource is Button) return;
+            if (e.OriginalSource is Button || IsInTabBar(e.OriginalSource as DependencyObject)) return;
             var button = ButtonName(e.ChangedButton); var action = BoundMouse(button + (e.ClickCount >= 2 ? "DoubleClick" : "Click"));
             if (e.ClickCount >= 2) { pointerGesture.Cancel(); if (action != null && action != "None") { ExecuteMouse(action); e.Handled = true; } return; }
             if (e.ChangedButton == MouseButton.Left && action != "MultiSelect") SelectRequested?.Invoke(this, false);
@@ -80,7 +87,11 @@ internal sealed partial class PinWindow
             Native.GetCursorPos(out var point);
             if (rightDrag.Active)
             {
-                if (UpdateRightDrag(new PixelPoint(point.X, point.Y), (DateTime.UtcNow - rightDragUtc).TotalMilliseconds)) e.Handled = true;
+                if (UpdateRightDrag(new PixelPoint(point.X, point.Y), (DateTime.UtcNow - rightDragUtc).TotalMilliseconds))
+                {
+                    if (moving) DragMoveUpdated?.Invoke(this, new PixelPoint(point.X, point.Y));
+                    e.Handled = true;
+                }
                 return;
             }
             var began = pointerGesture.Move(new PixelPoint(point.X, point.Y));
@@ -88,6 +99,7 @@ internal sealed partial class PinWindow
             if (began == "Move") { if (Settings.PinResizeFromBorder && resizeHandle != SelectionHandle.None && resizeHandle != SelectionHandle.Move) resizing = true; else moving = true; }
             ResizeDrag(); if (!moving || !CanMove) return; var dx = point.X - dragStart.X; var dy = point.Y - dragStart.Y; dragStart = point; if (dx == 0 && dy == 0) return;
             if (MoveRequested != null) MoveRequested(this, dx, dy); else MoveByPhysical(dx, dy);
+            DragMoveUpdated?.Invoke(this, new PixelPoint(point.X, point.Y));
         };
         MouseUp += (_, e) =>
         {
@@ -96,17 +108,21 @@ internal sealed partial class PinWindow
             if (rightDrag.Active)
             {
                 UpdateRightDrag(new PixelPoint(point.X, point.Y), (DateTime.UtcNow - rightDragUtc).TotalMilliseconds);
+                var wasMoving = moving;
                 var click = rightDrag.Finish(); var action = click ? rightClickAction : null;
                 moving = false; draggingButton = null; rightClickAction = null; ReleaseMouseCapture();
+                if (wasMoving) DragMoveEnded?.Invoke(this, new PixelPoint(point.X, point.Y));
                 if (action != null) ExecuteMouse(action); PresentationChanged?.Invoke(); e.Handled = true; return;
             }
+            var wasDragMoving = moving;
             var finished = pointerGesture.Finish(ButtonName(e.ChangedButton), new PixelPoint(point.X, point.Y));
             resizing = moving = false; draggingButton = null; ReleaseMouseCapture();
+            if (wasDragMoving) DragMoveEnded?.Invoke(this, new PixelPoint(point.X, point.Y));
             if (finished != null && finished != "Move" && finished != "DragContent") ExecuteMouse(finished);
             PresentationChanged?.Invoke(); e.Handled = true;
         };
-        LostMouseCapture += (_, _) => { pointerGesture.Cancel(); rightDrag.Cancel(); rightClickAction = null; resizing = moving = false; draggingButton = null; };
-        MouseWheel += (_, e) => { if (inlineEditing) return; var action = BoundMouse("Wheel"); if (action == null || action == "None") return; ExecuteMouse(action, e.Delta); e.Handled = true; };
+        LostMouseCapture += (_, _) => { var wasMoving = moving; pointerGesture.Cancel(); rightDrag.Cancel(); rightClickAction = null; resizing = moving = false; draggingButton = null; if (wasMoving) DragMoveCanceled?.Invoke(this); };
+        MouseWheel += (_, e) => { if (inlineEditing || IsInTabBar(e.OriginalSource as DependencyObject)) return; var action = BoundMouse("Wheel"); if (action == null || action == "None") return; ExecuteMouse(action, e.Delta); e.Handled = true; };
     }
     internal void BeginRightDrag(PixelPoint point, string? clickAction)
     {

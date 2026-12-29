@@ -80,7 +80,12 @@ internal sealed partial class AppController
             var basename = SaveNaming.Expand(settings.AutomaticSaveNameTemplate, DateTime.Now, image.PixelWidth, image.PixelHeight, kind);
             new AutomaticArchive(directory).Save(DateTime.Now, basename, Extension(settings.AutomaticSaveFormat), path => ImageFiles.Save(image, path, settings.JpegQuality, settings.SaveExif), settings.AutomaticSaveDays, settings.AutomaticSaveMegabytes * 1024L * 1024L, settings.AutomaticSaveCleanup, settings.AutomaticSaveOverwrite);
         }
-        catch (Exception) { Window.ShowNotice(L.Get("自动留档未完成，当前图片仍可复制、保存或钉图。请检查自动保存目录和容量。")); }
+        catch (Exception)
+        {
+            var message = L.Get("自动留档未完成，当前图片仍可复制、保存或钉图。请检查自动保存目录和容量。");
+            if (Window.Dispatcher.CheckAccess()) Window.ShowNotice(message);
+            else _ = Window.Dispatcher.BeginInvoke(new Action(() => { if (!Exiting) Window.ShowNotice(message); }));
+        }
     }
     private void CopyImage(BitmapSource image) => CopyImage(image, 1);
     private void CopyImage(BitmapSource image, double screenScale)

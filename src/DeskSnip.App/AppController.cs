@@ -42,6 +42,8 @@ internal sealed partial class AppController : IDisposable
     private bool longScreenshotStartedFromSelection;
     private Task? finishing;
     private Task? exporting;
+    private Task backgroundSaves = Task.CompletedTask;
+    private readonly object backgroundSaveGate = new object();
     private CancellationTokenSource? exportCancellation;
     private Exception? exitRecordingError;
     internal LocalStore Store { get; }
@@ -91,6 +93,7 @@ internal sealed partial class AppController : IDisposable
         if (!string.IsNullOrEmpty(Workspace.LoadIssue)) Window.ShowNotice(Workspace.LoadIssue);
         if (RecordingJournal.List(Store.Root).Count > 0) Window.ShowNotice(L.Get("发现可恢复的录制片段，可从“录制恢复”继续保存。"));
         if (!tray.Visible) Show();
+        _ = Task.Run(() => TemporaryFiles.CleanupExpired(TimeSpan.FromHours(24)));
     }
     private void Add(Forms.ContextMenuStrip menu, string label, Action action) => menu.Items.Add(label, null, (_, _) => System.Windows.Application.Current.Dispatcher.BeginInvoke(action));
     private static Icon TrayIcon(string? color = null)
@@ -150,7 +153,6 @@ internal sealed partial class AppController : IDisposable
     }
     private void CompleteCapture(BitmapSource image, CaptureAction action, PixelRect region = default, BitmapSource? annotationBase = null, AnnotationDocument? annotations = null)
     {
-        SaveAutomatically(image, "Capture");
         if (action != CaptureAction.Edit && Store.Settings.MarkAutomaticWatermark)
         {
             var watermark = new Annotation(AnnotationKind.Watermark, new[] { new PixelPoint(8, 8) }, 0x55909090, 3, Store.Settings.MarkWatermarkText.Replace("{time}", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")), appearance: new AnnotationAppearance(opacity: .6));
@@ -159,18 +161,53 @@ internal sealed partial class AppController : IDisposable
         }
         switch (action)
         {
-            case CaptureAction.Copy: CopyImage(image, region.IsEmpty ? 1 : ScreenCapture.MonitorScale(new PixelPoint(region.X + region.Width / 2, region.Y + region.Height / 2))); SaveAutomatically(image, "Copy"); Remember(image); PlaySound(Store.Settings.SoundCaptureCopy); Window.ShowNotice(L.Get("截图已复制；历史已保存。")); break;
-            case CaptureAction.Pin: Remember(image); Pin(image, region, annotationBase, annotations, true); PlaySound(Store.Settings.SoundCapturePin); break;
-            case CaptureAction.Ocr: Recognize(image); break;
-            case CaptureAction.ServiceRecognition: RecognizeService(image); break;
-            case CaptureAction.TranslationRecognition: RecognizeService(image, "translation"); break;
-            case CaptureAction.DocumentRecognition: RecognizeService(image, "document"); break;
-            case CaptureAction.TableRecognition: RecognizeService(image, "table"); break;
-            case CaptureAction.FormulaRecognition: RecognizeService(image, "formula"); break;
-            case CaptureAction.QuickSave: QuickSaveImage(image); break;
+            case CaptureAction.Copy:
+                CopyImage(image, region.IsEmpty ? 1 : ScreenCapture.MonitorScale(new PixelPoint(region.X + region.Width / 2, region.Y + region.Height / 2)));
+                PlaySound(Store.Settings.SoundCaptureCopy);
+                Window.ShowNotice(L.Get("截图已复制；历史已保存。"));
+                EnqueueBackgroundSave(image, remember: true, "Capture", "Copy");
+                break;
+            case CaptureAction.Pin:
+                Pin(image, region, annotationBase, annotations, true);
+                PlaySound(Store.Settings.SoundCapturePin);
+                EnqueueBackgroundSave(image, remember: true, "Capture");
+                break;
+            case CaptureAction.Ocr: EnqueueBackgroundSave(image, remember: false, "Capture"); Recognize(image); break;
+            case CaptureAction.ServiceRecognition: EnqueueBackgroundSave(image, remember: false, "Capture"); RecognizeService(image); break;
+            case CaptureAction.TranslationRecognition: EnqueueBackgroundSave(image, remember: false, "Capture"); RecognizeService(image, "translation"); break;
+            case CaptureAction.DocumentRecognition: EnqueueBackgroundSave(image, remember: false, "Capture"); RecognizeService(image, "document"); break;
+            case CaptureAction.TableRecognition: EnqueueBackgroundSave(image, remember: false, "Capture"); RecognizeService(image, "table"); break;
+            case CaptureAction.FormulaRecognition: EnqueueBackgroundSave(image, remember: false, "Capture"); RecognizeService(image, "formula"); break;
+            case CaptureAction.QuickSave: SaveAutomatically(image, "Capture"); QuickSaveImage(image); break;
             case CaptureAction.Save:
+                SaveAutomatically(image, "Capture");
                 SaveImageManual(image, Window);
                 break;
+            default:
+                SaveAutomatically(image, "Capture");
+                break;
+        }
+    }
+    private void EnqueueBackgroundSave(BitmapSource image, bool remember, params string[] autoKinds)
+    {
+        if (!image.IsFrozen) image = ImageFiles.Normalize(image);
+        var frozen = image;
+        var dispatcher = Window.Dispatcher;
+        lock (backgroundSaveGate)
+        {
+            backgroundSaves = backgroundSaves.ContinueWith(_ =>
+            {
+                try
+                {
+                    foreach (var kind in autoKinds) SaveAutomatically(frozen, kind);
+                    if (remember)
+                    {
+                        Store.AddImage(frozen.PixelWidth, frozen.PixelHeight, s => ImageFiles.WritePng(frozen, s));
+                        if (!Exiting) dispatcher.BeginInvoke(new Action(Refresh));
+                    }
+                }
+                catch (Exception) { }
+            }, TaskScheduler.Default);
         }
     }
     private async Task<(BitmapSource? Image, PixelRect Region, CaptureAction Action, BitmapSource? AnnotationBase, AnnotationDocument? Annotations)> Select(bool recording, PixelRect initial = default, bool cursorIncluded = false, CaptureShape initialShape = CaptureShape.Rectangle)
@@ -187,11 +224,21 @@ internal sealed partial class AppController : IDisposable
             var targetsTask = detectTargets ? Task.Run(() => CaptureTargetReader.Snapshot(bounds)) : Task.FromResult<IReadOnlyList<CaptureTarget>>(Array.Empty<CaptureTarget>());
             var sceneTask = Task.Run(() => ScreenCapture.CaptureScene(bounds));
             scene = await sceneTask;
-            var targets = await targetsTask; if (Exiting) return (null, default, CaptureAction.Edit, null, null);
+            if (Exiting) return (null, default, CaptureAction.Edit, null, null);
+            var initialTargets = targetsTask.IsCompleted && targetsTask.Status == TaskStatus.RanToCompletion ? targetsTask.Result : Array.Empty<CaptureTarget>();
             var preferences = Store.Settings.Clone(); if (cursorIncluded) preferences.ScreenshotCursorVisible = true;
             var recent = preferences.ScreenshotAreaHistoryLimit == 0 ? Array.Empty<PixelRect>() : Profiles.Snapshot.Recent.Take(preferences.ScreenshotAreaHistoryLimit).Select(r => r.Bounds).ToArray();
             var currentScene = scene;
-            selectionWindow = new CaptureWindow(currentScene.Image, bounds, recording, targets, recent, initial, initialShape, preferences, desktopWithCursorLoader: () => currentScene.WithCursor());
+            var window = new CaptureWindow(currentScene.Image, bounds, recording, initialTargets, recent, initial, initialShape, preferences, desktopWithCursorLoader: () => currentScene.WithCursor());
+            selectionWindow = window;
+            if (detectTargets && !targetsTask.IsCompleted)
+            {
+                _ = targetsTask.ContinueWith(task =>
+                {
+                    if (task.Status == TaskStatus.RanToCompletion)
+                        _ = window.Dispatcher.BeginInvoke(new Action(() => window.SetTargets(task.Result)));
+                }, TaskScheduler.Default);
+            }
             selectionWindow.RecordTransitionRequested = BeginRecordingFromSelection;
             selectionWindow.LongScreenshotTransitionRequested = BeginLongScreenshotFromSelection;
             if (!recording && preferences.SoundCaptureStart) selectionWindow.Loaded += (_, _) => PlaySound(true);
@@ -590,10 +637,17 @@ internal sealed partial class AppController : IDisposable
         }
         recordingBar?.Hide();
         CloseRecordingOverlay();
+        var initialInfo = new MediaInfo
+        {
+            Width = recording.Region.Width, Height = recording.Region.Height,
+            Duration = Math.Max(.05, recording.Elapsed.TotalSeconds),
+            Audio = recording.HasAudioTracks, Fps = recording.FramesPerSecond
+        };
         var playback = new PlaybackWindow(recording.PlaybackPath, sourceRequiresExport ? "MP4" : recording.Format, Store.Settings.FfmpegPath, recording.Journal,
             Store.Settings.RecordingCloseAfterExport, Commit, recording.Region, Store.Settings.OutputDirectory,
             pending: true, defaultSaveFormat: recording.Format, discardPending: Discard, sourceRequiresExport: sourceRequiresExport, settings: Store.Settings,
-            restartRecording: () => RecordRegion(recording.Region, null, true));
+            restartRecording: () => RecordRegion(recording.Region, null, true),
+            initialInfo: initialInfo, initialFirstFrame: recording.FirstFrame, sourceFps: recording.FramesPerSecond);
         playback.Show();
     }
     private static void CleanupPendingRecording(RecordingSession recording, bool committed)
@@ -629,6 +683,9 @@ internal sealed partial class AppController : IDisposable
         exportCancellation?.Cancel();
         if (exporting != null) { try { await exporting; } catch (Exception) { } }
         await FinishRecording();
+        Task pendingSaves;
+        lock (backgroundSaveGate) pendingSaves = backgroundSaves;
+        try { await pendingSaves; } catch (Exception) { }
         var backgroundWindows = System.Windows.Application.Current.Windows.Cast<Window>().OfType<IBackgroundWindow>().ToArray();
         await Task.WhenAll(backgroundWindows.Select(window => window.CloseSafelyAsync()));
         if (exitRecordingError != null) Ui.Error(Window, exitRecordingError, L.Get("录制未能完成保存"));

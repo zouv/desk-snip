@@ -39,6 +39,7 @@ internal sealed class AudioCapture : IDisposable
     private readonly WaveFileWriter writer;
     private readonly Func<(bool Recording, long Ticks)> position;
     private readonly ManualResetEventSlim stopped = new ManualResetEventSlim();
+    private byte[]? silenceBuffer;
     private bool finishing;
     private bool started;
     private Exception? failure;
@@ -70,9 +71,15 @@ internal sealed class AudioCapture : IDisposable
     }
     private void Silence(long frames)
     {
-        var bytes = frames * capture.WaveFormat.BlockAlign; var buffer = new byte[65536];
-        if (capture.WaveFormat.BitsPerSample == 8 && capture.WaveFormat.Encoding == WaveFormatEncoding.Pcm) for (var i = 0; i < buffer.Length; i++) buffer[i] = 128;
-        while (bytes > 0) { var count = (int)Math.Min(bytes, buffer.Length); writer.Write(buffer, 0, count); bytes -= count; }
+        if (frames <= 0) return;
+        var bytes = frames * capture.WaveFormat.BlockAlign;
+        if (silenceBuffer == null)
+        {
+            silenceBuffer = new byte[65536];
+            if (capture.WaveFormat.BitsPerSample == 8 && capture.WaveFormat.Encoding == WaveFormatEncoding.Pcm)
+                for (var i = 0; i < silenceBuffer.Length; i++) silenceBuffer[i] = 128;
+        }
+        while (bytes > 0) { var count = (int)Math.Min(bytes, silenceBuffer.Length); writer.Write(silenceBuffer, 0, count); bytes -= count; }
     }
     internal void Stop(long ticks)
     {

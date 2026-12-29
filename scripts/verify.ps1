@@ -20,7 +20,8 @@ Write-Step 'dotnet build -warnaserror (no incremental)'
 if ($LASTEXITCODE -ne 0) { Add-Failure 'dotnet build -warnaserror' }
 
 Write-Step 'documentation check'
-& sh (Join-Path $Root 'check-docs.sh')
+Push-Location $Root
+try { & sh './check-docs.sh' } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { Add-Failure 'check-docs' }
 
 if ($failed.Count -gt 0) {

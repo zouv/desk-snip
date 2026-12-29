@@ -66,5 +66,55 @@ public sealed class PinWorkspaceTests : IDisposable
         Assert.Single(reopened.Records); Assert.NotEmpty(reopened.LoadIssue);
         reopened.SetHidden(true); Assert.Single(new PinWorkspace(root).Records);
     }
+    [Fact] public void TabGroupsMergeReorderActivatePersistAndAutoDissolve()
+    {
+        var workspace = new PinWorkspace(root);
+        var a = workspace.Add(20, 10, s => s.WriteByte(1));
+        var b = workspace.Add(30, 20, s => s.WriteByte(2));
+        var c = workspace.Add(40, 30, s => s.WriteByte(3));
+        a.X = 120; a.Y = 240; workspace.Update(a);
+        var groupId = workspace.MergeIntoTabGroup(b.Id, a.Id);
+        Assert.NotEmpty(groupId);
+        Assert.Equal(new[] { a.Id, b.Id }, workspace.TabGroupMembers(groupId).Select(p => p.Id).ToArray());
+        Assert.Equal(a.Id, workspace.ActiveTabInGroup(groupId));
+
+        workspace.MergeIntoTabGroup(c.Id, a.Id, insertIndex: 1);
+        Assert.Equal(new[] { a.Id, c.Id, b.Id }, workspace.TabGroupMembers(groupId).Select(p => p.Id).ToArray());
+        workspace.ReorderTab(groupId, b.Id, 0);
+        Assert.Equal(new[] { b.Id, a.Id, c.Id }, workspace.TabGroupMembers(groupId).Select(p => p.Id).ToArray());
+        workspace.ActivateTab(groupId, c.Id);
+        Assert.Equal(c.Id, workspace.ActiveTabInGroup(groupId));
+
+        var reopened = new PinWorkspace(root);
+        Assert.Equal(new[] { b.Id, a.Id, c.Id }, reopened.TabGroupMembers(groupId).Select(p => p.Id).ToArray());
+        Assert.Equal(c.Id, reopened.ActiveTabInGroup(groupId));
+
+        // 关闭当前活动页签 c 时，自动切到相邻页签并保持 2 张成组。
+        reopened.Close(c.Id);
+        Assert.Equal(2, reopened.TabGroupMembers(groupId).Count);
+        Assert.Equal(a.Id, reopened.ActiveTabInGroup(groupId));
+
+        // 再移出一张，仅剩 1 张自动解散。
+        reopened.DetachTab(b.Id);
+        Assert.Empty(reopened.TabGroupMembers(groupId));
+        Assert.All(reopened.Records.Where(p => p.Active), p => Assert.Equal("", p.TabGroupId));
+    }
+    [Fact] public void TabGroupBatchMergeGroupSyncAndDissolveWorkAtomically()
+    {
+        var workspace = new PinWorkspace(root);
+        var a = workspace.Add(10, 10, s => s.WriteByte(1));
+        var b = workspace.Add(10, 10, s => s.WriteByte(2));
+        var c = workspace.Add(10, 10, s => s.WriteByte(3));
+        var groupId = workspace.MergeManyIntoTabGroup(new[] { a.Id, b.Id, c.Id });
+        Assert.Equal(3, workspace.TabGroupMembers(groupId).Count);
+
+        var workGroup = workspace.AddGroup("工作区");
+        workspace.MoveToGroup(new[] { b.Id }, workGroup);
+        Assert.All(workspace.TabGroupMembers(groupId), p => Assert.Equal(workGroup, p.GroupId));
+
+        workspace.DissolveTabGroup(groupId);
+        Assert.Empty(workspace.TabGroupMembers(groupId));
+        Assert.All(workspace.Records, p => Assert.Equal("", p.TabGroupId));
+    }
     public void Dispose() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 }

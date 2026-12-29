@@ -218,6 +218,127 @@ public class PinTests
         pin.Zoom(1); Assert.Equal(1, pin.Scale, 5);
         pin.Zoom(-1); Assert.Equal(.9, pin.Scale, 5);
     }
+    [Fact] public void PinTabBarExpandsOnlyWhenGroupedAndShowsMergePreviewAndContextMenu() => ImagingTests.Sta(() =>
+    {
+        var pin = new PinWindow(Image(), settings: new AppSettings { PinShowShadow = false });
+        try
+        {
+            pin.RefreshAppearance();
+            Assert.False(pin.TabBarVisible);
+            Assert.False(pin.MergeBannerVisible);
+            var soloHeight = pin.Height;
+            pin.ShowMergePreview(1);
+            Assert.True(pin.MergeBannerVisible);
+            pin.ShowMergePreview(null);
+            Assert.False(pin.MergeBannerVisible);
+
+            var closedId = "";
+            pin.CloseTabRequested = id => closedId = id;
+            pin.TabGroupId = Guid.NewGuid().ToString("N");
+            pin.MergeTargetsRequested = _ => new[] { (Guid.NewGuid().ToString("N"), "其它钉图") };
+            pin.UpdateTabBar(new[]
+            {
+                new PinTabItem(pin.Id, "第一张", Image(), true),
+                new PinTabItem(Guid.NewGuid().ToString("N"), "第二张", Image(), false)
+            });
+            Assert.True(pin.TabBarVisible);
+            Assert.Equal(soloHeight + PinTabBar.BarHeight, pin.Height, 1);
+            Assert.Equal(2, pin.TabBar.TabIds.Count);
+            var closeSecond = Descendants(pin.TabBar).OfType<Button>().Single(b => AutomationProperties.GetName(b) == "关闭页签 第二张");
+            closeSecond.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(pin.TabBar.TabIds[1], closedId);
+
+            var menu = pin.BuildContextMenu();
+            var tabSub = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "标签组"));
+            var subHeaders = tabSub.Items.OfType<MenuItem>().Select(item => item.Header as string).ToArray();
+            Assert.Contains("合并到其他钉图", subHeaders);
+            Assert.Contains("下一个页签", subHeaders);
+            Assert.Contains("从标签组移出", subHeaders);
+            Assert.Contains("解散此标签组", subHeaders);
+            Assert.Contains("关闭整组", subHeaders);
+
+            pin.UpdateTabBar(Array.Empty<PinTabItem>());
+            Assert.False(pin.TabBarVisible);
+            Assert.Equal(soloHeight, pin.Height, 1);
+        }
+        finally { pin.CloseForExit(); }
+    });
+    [Fact] public void EscapeDetachesGroupedPinAndClosesUngroupedPin() => ImagingTests.Sta(() =>
+    {
+        var pin = new PinWindow(Image(), settings: new AppSettings { PinShowShadow = false });
+        try
+        {
+            pin.Show();
+            pin.TabGroupId = Guid.NewGuid().ToString("N");
+            var detachedId = "";
+            pin.DetachTabRequested = id =>
+            {
+                detachedId = id;
+                pin.TabGroupId = "";
+                pin.UpdateTabBar(Array.Empty<PinTabItem>());
+            };
+            pin.UpdateTabBar(new[]
+            {
+                new PinTabItem(pin.Id, "图1", Image(), true),
+                new PinTabItem(Guid.NewGuid().ToString("N"), "图2", Image(), false)
+            });
+            Assert.IsType<System.Windows.Media.LinearGradientBrush>(pin.TabBar.Background);
+            var moved = (0, 0);
+            pin.MoveRequested = (_, dx, dy) => moved = (dx, dy);
+            pin.TabBar.WindowDragDelta?.Invoke(18, -12);
+            Assert.Equal((18, -12), moved);
+
+            // 分组状态下按 Esc 脱离分组，不关闭窗口。
+            pin.CloseFromEscape();
+            Assert.Equal(pin.Id, detachedId);
+            Assert.True(pin.IsVisible);
+            Assert.False(pin.TabBarVisible);
+
+            // 未分组状态下按 Esc 正常退出关闭。
+            pin.CloseFromEscape();
+            Assert.False(pin.IsVisible);
+        }
+        finally { pin.CloseForExit(); }
+    });
+    [Fact] public void PinTabBarHidesDefaultResolutionLimitsCustomTitleAndShowsOverflowButtons() => ImagingTests.Sta(() =>
+    {
+        Assert.Equal("", PinTabBar.FormatDisplayTitle("图片 291 × 138"));
+        Assert.Equal("", PinTabBar.FormatDisplayTitle("Image 640 x 480"));
+        Assert.Equal("", PinTabBar.FormatDisplayTitle("钉图"));
+        Assert.Equal("接口文档", PinTabBar.FormatDisplayTitle("接口文档"));
+        Assert.Equal("超长自定义名…", PinTabBar.FormatDisplayTitle("超长自定义名称测试"));
+
+        var bar = new PinTabBar { Width = 180 };
+        var items = new[]
+        {
+            new PinTabItem("1", "图片 291 × 138", Image(), true),
+            new PinTabItem("2", "超长自定义名称测试", Image(), false),
+            new PinTabItem("3", "配色方案", Image(), false),
+            new PinTabItem("4", "设计稿对比", Image(), false),
+            new PinTabItem("5", "接口说明", Image(), false)
+        };
+        bar.SetTabs(items);
+        var texts = Descendants(bar).OfType<TextBlock>().Select(t => t.Text).ToArray();
+        Assert.DoesNotContain(texts, t => t.Contains("291"));
+        Assert.Contains("超长自定义名…", texts);
+
+        bar.Measure(new Size(180, PinTabBar.BarHeight));
+        bar.Arrange(new Rect(0, 0, 180, PinTabBar.BarHeight));
+        bar.UpdateLayout();
+        bar.UpdateOverflowIndicators();
+        bar.Measure(new Size(180, PinTabBar.BarHeight));
+        bar.Arrange(new Rect(0, 0, 180, PinTabBar.BarHeight));
+        bar.UpdateLayout();
+        bar.UpdateOverflowIndicators();
+        Assert.False(bar.LeftOverflowVisible);
+        Assert.True(bar.RightOverflowVisible);
+
+        var rightBtn = Descendants(bar).OfType<Button>().Single(b => Equals(b.Content, "›"));
+        rightBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        bar.UpdateLayout();
+        bar.UpdateOverflowIndicators();
+        Assert.True(bar.LeftOverflowVisible);
+    });
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
         foreach (var item in LogicalTreeHelper.GetChildren(root))

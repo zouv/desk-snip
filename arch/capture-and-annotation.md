@@ -13,4 +13,4 @@
 - `PrivacyDetector` 只检测本地 OCR 的手机号/邮箱，包括多个词片段；触发检测后按偏好直接添加可撤销马赛克或先确认，用户检查并补画。`QrRecognition` 用 ZXing 离线读取 QR，结果确认后复制，不自动访问内容。正常截图输出及编辑器按偏好自动水印，原图留档在标注前完成。
 - 像素测试验证透明轮廓、填充/橡皮擦、聚光灯、样式复制、模糊及 QR；多窗口合成、HDR、圆角输出效果、自动头像处理、旋转与复杂几何控制点仍未实现。
 
-- 截图进入路径：`AppController.Select` 仅在确实隐藏了主窗口/编辑器时 `Dispatcher.Yield(Render)` + `DwmFlush()` 等待提交，托盘常驻无窗口隐藏零等待；`CaptureScene` 后台抓取单帧干净桌面，`CaptureTargetReader.Snapshot` 并行运行；带光标帧保存抓取时光标位置与图标快照，`CaptureWindow.SelectedDesktop` 在首次需要时用 GDI 懒合成；音效在选区 `Loaded` 后播放。预设截图与全局鼠标手势使用同一等待辅助。
+- 截图进入路径：`AppController.Select` 仅在确实隐藏了主窗口/编辑器时 `Dispatcher.Yield(Render)` + `DwmFlush()` 等待提交，托盘常驻无窗口隐藏零等待；`CaptureScene` 通过 `FrameGrabber.CaptureBgr32` 直接从 DIBSection 指针创建冻结 `Bgr32` 桌面图（省去托管大数组二次拷贝与全屏 alpha 遍历）；`CaptureTargetReader.Snapshot` 并行运行并跳过被前方顶层窗口完全遮挡的底层子窗口枚举，抓屏完成即弹出选区窗口、未结束的目标枚举结果经 `CaptureWindow.SetTargets` 异步注入；`CaptureWindow` 延迟构建截图/录屏浮动工具栏（首帧后再后台预热当前模式面板），`Redraw` 跳过不可见控件测量，`PixelMagnifier` 缓存冻结画刷/画笔/字体；`ForegroundInput.Allowed` 在未配置忽略进程与全屏禁用时直接短路；`UiAutomationTargetReader` 用 `CacheRequest` 批量预取子元素边界与可见性；带光标帧按需懒合成；音效在选区 `Loaded` 后播放；复制/钉图后的历史 PNG 编码与自动存档走 `EnqueueBackgroundSave` 串行后台落盘并在退出前排空。预设截图与全局鼠标手势使用同一等待辅助。

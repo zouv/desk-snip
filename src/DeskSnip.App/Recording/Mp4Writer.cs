@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using DeskSnip.App.Windows;
 using DeskSnip.Core;
 
@@ -17,7 +18,7 @@ public sealed class Mp4Writer : IDisposable
     private bool comInitialized;
     private bool complete;
     private long lastTimestamp = -1;
-    public Mp4Writer(string path, int width, int height, int fps, int quality = 80)
+    public Mp4Writer(string path, int width, int height, int fps, int quality = 80, bool manageMediaFoundation = true)
     {
         if (width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 || width > 4096 || height > 4096 || (long)width * height > 8_294_400)
             throw new ArgumentException(L.Get("MP4 选区需为偶数尺寸，且不超过 4096 边长和 829 万像素，请缩小选区。"));
@@ -26,13 +27,17 @@ public sealed class Mp4Writer : IDisposable
         IntPtr attributes = IntPtr.Zero, output = IntPtr.Zero, input = IntPtr.Zero;
         try
         {
-            Mf.Check(Native.CoInitializeEx(IntPtr.Zero, 0)); comInitialized = true;
-            Mf.Check(Mf.MFStartup(0x00020070, 0)); started = true;
-            Mf.Check(Mf.MFCreateAttributes(out attributes, 2));
+            if (manageMediaFoundation)
+            {
+                Mf.Check(Native.CoInitializeEx(IntPtr.Zero, 0)); comInitialized = true;
+                Mf.Check(Mf.MFStartup(0x00020070, 0)); started = true;
+            }
+            Mf.Check(Mf.MFCreateAttributes(out attributes, 3));
             Mf.Uint(attributes, "08b845d8-2b74-4afe-9d53-be16d2d5ae4f", 1); // DISABLE_THROTTLING：节奏由录制循环控制。
+            Mf.Uint(attributes, "a634a91c-822b-41b9-a494-4de4643612b0", 1); // MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS：允许硬件 H.264 编码。
             Mf.Check(Mf.MFCreateSinkWriterFromURL(path, IntPtr.Zero, attributes, out sink));
             Mf.Check(Mf.MFCreateMediaType(out output)); SetVideoType(output, "34363248-0000-0010-8000-00aa00389b71", fps);
-            Mf.Uint(output, "20332624-fb0d-4d9e-bd0d-cbf6786c102e", (uint)Math.Max(1_000_000, Math.Min(40_000_000, width * (double)height * fps * quality / 400)));
+            Mf.Uint(output, "20332624-fb0d-4d9e-bd0d-cbf6786c102e", TargetBitrate(width, height, fps, quality));
             Mf.Check(Mf.Method<Mf.AddStream>(sink, 3)(sink, output, out streamIndex));
             Mf.Check(Mf.MFCreateMediaType(out input)); SetVideoType(input, "3231564e-0000-0010-8000-00aa00389b71", fps); // NV12
             Mf.Uint(input, "644b4e48-1e02-4516-b0eb-c01ca9d49ac6", (uint)width);
@@ -41,6 +46,12 @@ public sealed class Mp4Writer : IDisposable
         }
         catch { Dispose(); throw; }
         finally { Mf.Release(ref input); Mf.Release(ref output); Mf.Release(ref attributes); }
+    }
+    /// <summary>按分辨率线性、帧率开方计算桌面录屏合理码率，避免 1080p/60fps 产生过大文件拖慢复制与粘贴。</summary>
+    internal static uint TargetBitrate(int width, int height, int fps, int quality)
+    {
+        var estimated = width * (double)height * Math.Sqrt(fps / 15.0) * (0.4 + 2.6 * quality / 100.0) * 0.65;
+        return (uint)Math.Max(600_000, Math.Min(20_000_000, estimated));
     }
     private void SetVideoType(IntPtr type, string subtype, int fps)
     {
@@ -78,25 +89,38 @@ public sealed class Mp4Writer : IDisposable
     }
     private void ConvertNv12(byte[] pixels)
     {
-        var chroma = width * height;
-        for (var y = 0; y < height; y += 2)
-            for (var x = 0; x < width; x += 2)
+        var w = width; var h = height; var chroma = w * h; var dst = nv12; var rowPairs = h >> 1;
+        void ConvertRowPair(int pair)
+        {
+            var y0 = pair << 1;
+            var yRow0 = y0 * w;
+            var yRow1 = yRow0 + w;
+            var pRow0 = yRow0 << 2;
+            var pRow1 = yRow1 << 2;
+            var uvRow = chroma + pair * w;
+            for (var x = 0; x < w; x += 2)
             {
-                var rSum = 0; var gSum = 0; var bSum = 0;
-                for (var row = 0; row < 2; row++) for (var col = 0; col < 2; col++)
-                {
-                    var index = (y + row) * width + x + col; var offset = index * 4;
-                    var b = pixels[offset]; var g = pixels[offset + 1]; var r = pixels[offset + 2];
-                    nv12[index] = Clamp(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
-                    rSum += r; gSum += g; bSum += b;
-                }
-                var rAvg = rSum / 4; var gAvg = gSum / 4; var bAvg = bSum / 4;
-                var uv = chroma + y / 2 * width + x;
-                nv12[uv] = Clamp(((-38 * rAvg - 74 * gAvg + 112 * bAvg + 128) >> 8) + 128);
-                nv12[uv + 1] = Clamp(((112 * rAvg - 94 * gAvg - 18 * bAvg + 128) >> 8) + 128);
+                var o00 = pRow0 + (x << 2);
+                var b00 = pixels[o00]; var g00 = pixels[o00 + 1]; var r00 = pixels[o00 + 2];
+                var b01 = pixels[o00 + 4]; var g01 = pixels[o00 + 5]; var r01 = pixels[o00 + 6];
+                var o10 = pRow1 + (x << 2);
+                var b10 = pixels[o10]; var g10 = pixels[o10 + 1]; var r10 = pixels[o10 + 2];
+                var b11 = pixels[o10 + 4]; var g11 = pixels[o10 + 5]; var r11 = pixels[o10 + 6];
+                dst[yRow0 + x] = (byte)(((66 * r00 + 129 * g00 + 25 * b00 + 128) >> 8) + 16);
+                dst[yRow0 + x + 1] = (byte)(((66 * r01 + 129 * g01 + 25 * b01 + 128) >> 8) + 16);
+                dst[yRow1 + x] = (byte)(((66 * r10 + 129 * g10 + 25 * b10 + 128) >> 8) + 16);
+                dst[yRow1 + x + 1] = (byte)(((66 * r11 + 129 * g11 + 25 * b11 + 128) >> 8) + 16);
+                var rAvg = (r00 + r01 + r10 + r11) >> 2;
+                var gAvg = (g00 + g01 + g10 + g11) >> 2;
+                var bAvg = (b00 + b01 + b10 + b11) >> 2;
+                var uv = uvRow + x;
+                dst[uv] = (byte)(((-38 * rAvg - 74 * gAvg + 112 * bAvg + 128) >> 8) + 128);
+                dst[uv + 1] = (byte)(((112 * rAvg - 94 * gAvg - 18 * bAvg + 128) >> 8) + 128);
             }
+        }
+        if (chroma >= 128_000) Parallel.For(0, rowPairs, ConvertRowPair);
+        else for (var pair = 0; pair < rowPairs; pair++) ConvertRowPair(pair);
     }
-    private static byte Clamp(int value) => (byte)Math.Max(0, Math.Min(255, value));
     public void Complete()
     {
         if (complete) return;
